@@ -7,7 +7,6 @@ out/
 *.sqlite
 *.sqlite-*
 *.db
-*.db-*
 *.pem
 *.key
 service-account*.json
