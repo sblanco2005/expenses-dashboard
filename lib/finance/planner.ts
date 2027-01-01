@@ -44,6 +44,26 @@ export function completeMonths(points: MonthPoint[], range: DateRange, today: st
   return { included, partial };
 }
 
+export function filteredMonthlySpend(
+  rows: ClassifiedCash[],
+  incomeRows: ClassifiedCash[],
+  range: DateRange,
+  today: string,
+  filter: { category?: string | null; merchant?: string | null },
+): { label: string; spend: number; months: number } | null {
+  if (!filter.category && !filter.merchant) return null;
+  const sliced = rows.filter((row) => {
+    if (row.kind !== "spend" && row.kind !== "refund") return false;
+    if (filter.category && row.category !== filter.category) return false;
+    if (filter.merchant && merchantKey(row.merchant) !== merchantKey(filter.merchant)) return false;
+    return true;
+  });
+  const complete = completeMonths(monthlyTrend(sliced, []), range, today);
+  const average = averageMonths(complete.included);
+  const label = filter.merchant || prettyCategory(filter.category ?? "");
+  return { label, spend: average.spend, months: average.months };
+}
+
 export function averageMonths(points: MonthPoint[]): { spend: number; income: number; gap: number; months: number } {
   const months = points.length;
   if (!months) return { spend: 0, income: 0, gap: 0, months: 0 };
@@ -107,7 +127,7 @@ export function buildPlanner(
   scenario: Scenario,
 ) {
   const actualPoints = monthlyTrend(spendRows, incomeRows);
-  const adjusted = adjustedSpendRows(spendRows, scenario.rules);
+  const adjusted = adjustedSpendRows(spendRows, scenario.rules ?? []);
   const adjustedPoints = monthlyTrend(adjusted.rows, incomeRows);
   const actualComplete = completeMonths(actualPoints, range, today);
   const adjustedComplete = completeMonths(adjustedPoints, range, today);

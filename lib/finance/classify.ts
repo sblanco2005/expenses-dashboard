@@ -32,12 +32,12 @@ export function canonicalCategory(value: string | null | undefined): string {
   return CATEGORY_ALIASES[key] ?? key;
 }
 
-export function prettyCategory(value: string): string {
+export function prettyCategory(value: string | null | undefined): string {
   return canonicalCategory(value).toLowerCase().split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 
-export function merchantKey(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+export function merchantKey(value: string | null | undefined): string {
+  return String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
 function haystack(row: CashTransaction): string {

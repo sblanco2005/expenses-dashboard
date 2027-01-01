@@ -5,6 +5,7 @@ import {
   adjustedSpendRows,
   averageMonths,
   buildPlanner,
+  filteredMonthlySpend,
   completeMonths,
   requiredGross,
   requiredTakeHome,
@@ -82,6 +83,38 @@ test("required take-home and gross-up follow the stated assumptions", () => {
   const gross = requiredGross(5000, scenario);
   assert.ok(gross);
   assert.equal(Number(gross.toFixed(2)), Number(((5000 * 12) / (1 - 0.35 - 0.07 - 0.03)).toFixed(2)));
+});
+
+test("category filter keeps overall averages and adds that category monthly average", () => {
+  const spend = [
+    row({ id: "a", date: "2026-01-10", amount: 400, category: "FINANCIAL", merchant: "Harbor Tax Office" }),
+    row({ id: "b", date: "2026-02-10", amount: 200, category: "FINANCIAL", merchant: "Harbor Tax Office" }),
+    row({ id: "c", date: "2026-01-12", amount: 100, category: "GROCERIES", merchant: "Greenmarket" }),
+    row({ id: "d", date: "2026-02-12", amount: 100, category: "GROCERIES", merchant: "Greenmarket" }),
+  ];
+  const income = [
+    row({ id: "i1", date: "2026-01-01", amount: -1500, category: "INCOME", merchant: "Payroll" }),
+    row({ id: "i2", date: "2026-02-01", amount: -1500, category: "INCOME", merchant: "Payroll" }),
+  ];
+  const range = { start: "2026-01-01", end: "2026-02-28", preset: "custom", label: "Custom" };
+  const overall = buildPlanner(spend, income, range, "2026-03-01", scenario);
+  const filtered = filteredMonthlySpend(spend, income, range, "2026-03-01", { category: "FINANCIAL" });
+  assert.equal(overall.actual.spend, 400);
+  assert.equal(filtered?.label, "Financial");
+  assert.equal(filtered?.spend, 300);
+  assert.equal(filteredMonthlySpend(spend, income, range, "2026-03-01", {}), null);
+});
+
+test("a saved scenario missing rules does not throw while building averages", () => {
+  const spend = [row({ id: "a", date: "2026-01-10", amount: 100 })];
+  const income = [row({ id: "i1", date: "2026-01-01", amount: -500, category: "INCOME", merchant: "Payroll" })];
+  const plan = buildPlanner(spend, income, { start: "2026-01-01", end: "2026-01-31", preset: "custom", label: "Custom" }, "2026-02-01", {
+    id: "bad",
+    name: "Saved plan",
+    savingsRate: 0.2,
+  });
+  assert.equal(plan.actual.spend, 100);
+  assert.equal(plan.adjusted.spend, 100);
 });
 
 test("overview averages use the same complete-month planner math", () => {

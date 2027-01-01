@@ -32,7 +32,8 @@ import {
 import { browserReviewedStore, browserScenarioStore, fetchGoogleEmail, loadSampleLedger, markReviewed, sheetsSource, unmarkReviewed } from "../lib/data";
 import type { ScenarioBook } from "../lib/data/scenarios";
 import { PlannerPanel } from "./planner";
-import { buildPlanner } from "../lib/finance/planner";
+import { PanelBoundary } from "./error-boundary";
+import { buildPlanner, filteredMonthlySpend } from "../lib/finance/planner";
 import { latestHoldingsByInstitution } from "../lib/finance/parse";
 import { institutionLabel } from "../lib/finance/sources";
 import { needsReview } from "../lib/finance/classify";
@@ -123,10 +124,21 @@ export default function Dashboard() {
   }, [periodRows, ledger, range, reviewedIds, showReviewed]);
   const holdings = useMemo(() => (ledger ? latestHoldingsByInstitution(ledger.holdings) : []), [ledger]);
   const overviewPlan = useMemo(() => {
-    const scenario = scenarioBook?.scenarios.find((item) => item.id === scenarioBook.activeId) ?? scenarioBook?.scenarios[0];
-    if (!scenario) return null;
+    const scenario = scenarioBook?.scenarios.find((item) => item.id === scenarioBook.activeId) ?? scenarioBook?.scenarios[0] ?? {
+      id: "base",
+      name: "Base plan",
+      rules: [],
+      savingsRate: 0,
+      taxRate: 0.35,
+      pretax401k: 0.07,
+      roth401k: 0.03,
+    };
     return buildPlanner(periodRows, incomeRows, range, today, scenario);
   }, [periodRows, incomeRows, range, today, scenarioBook]);
+  const filteredAverage = useMemo(
+    () => filteredMonthlySpend(periodRows, incomeRows, range, today, { category, merchant }),
+    [periodRows, incomeRows, range, today, category, merchant],
+  );
   const visibleTx = useMemo(() => {
     let rows = periodRows;
     if (kind === "review") rows = rows.filter((row) => needsReview(row.reconciliationStatus) && (showReviewed || !reviewedIds.includes(row.id)));
@@ -221,10 +233,10 @@ export default function Dashboard() {
   }
 
   const spendDelta = priorTotals.spent === 0 ? null : ((totals.spent - priorTotals.spent) / Math.abs(priorTotals.spent)) * 100;
-  const heatMax = Math.max(1, ...days.map((day) => day.expenses));
-  const trendMax = Math.max(1, ...trend.map((point) => Math.max(point.expenses, point.income)));
-  const catMax = Math.max(1, ...categories.map((row) => row.amount));
-  const merchMax = Math.max(1, ...merchants.map((row) => row.amount));
+  const catMax = categories.reduce((max, row) => Math.max(max, row.amount), 1);
+  const merchMax = merchants.reduce((max, row) => Math.max(max, row.amount), 1);
+  const heatMaxSafe = days.reduce((max, day) => Math.max(max, day.expenses), 1);
+  const trendMaxSafe = trend.reduce((max, point) => Math.max(max, point.expenses, point.income), 1);
 
   return (
     <div className="shell">
@@ -307,6 +319,7 @@ export default function Dashboard() {
       <p className="rangeLabel">{range.label} · {formatRangeLabel(range.start, range.end)}</p>
 
       {view === "planner" && scenarioBook && (
+        <PanelBoundary title="Planner">
         <PlannerPanel
           spendRows={periodRows}
           incomeRows={incomeRows}
@@ -315,6 +328,7 @@ export default function Dashboard() {
           book={scenarioBook}
           onChange={(book) => { scenarioStore.current.write(book); setScenarioBook(book); }}
         />
+        </PanelBoundary>
       )}
 
       <section className="hero">
@@ -332,34 +346,41 @@ export default function Dashboard() {
         <Metric label="Refunds netted" value={money.format(totals.refunds)} detail="Credits reduce spending" />
       </section>
 
-      {view === "overview" && overviewPlan && (
+      {overviewPlan && (
+        <PanelBoundary title="Monthly averages">
         <section className="panel averagesRow" aria-label="Monthly averages">
           <header>
             <h2>Monthly averages</h2>
-            <button className="text" onClick={() => setView("planner")}>Open Planner →</button>
+            <div className="reviewActions">
+              {(category || merchant) && <button className="text" onClick={() => { setCategory(null); setMerchant(null); }}>Clear filter</button>}
+              <button className="text" onClick={() => setView("planner")}>Open Planner →</button>
+            </div>
           </header>
           <div className="averagesGrid">
             <div><span>Avg monthly spend</span><strong>{money.format(overviewPlan.actual.spend)}</strong></div>
             <div><span>Avg monthly income</span><strong>{money.format(overviewPlan.actual.income)}</strong></div>
             <div><span>Avg monthly gap</span><strong>{money.format(overviewPlan.actual.gap)}</strong></div>
-            {scenarioBook && scenarioBook.scenarios.some((item) => item.rules.length > 0 || item.savingsRate > 0) && (
+            {filteredAverage && <div><span>{filteredAverage.label} avg / month</span><strong>{money.format(filteredAverage.spend)}</strong></div>}
+            {scenarioBook && scenarioBook.scenarios.some((item) => (item.rules ?? []).length > 0 || item.savingsRate > 0) && (
               <>
                 <div><span>Adjusted avg spend</span><strong>{money.format(overviewPlan.adjusted.spend)}</strong></div>
                 <div><span>Required monthly take-home</span><strong>{money.format(overviewPlan.takeHome)}</strong></div>
               </>
             )}
           </div>
-          <small>{overviewPlan.actual.months} complete month{overviewPlan.actual.months === 1 ? "" : "s"}{overviewPlan.partialMonths.length ? ` · partial months left out: ${overviewPlan.partialMonths.join(", ")}` : ""}</small>
+          <small>{overviewPlan.actual.months} complete month{overviewPlan.actual.months === 1 ? "" : "s"}{overviewPlan.partialMonths.length ? ` · partial months left out: ${overviewPlan.partialMonths.join(", ")}` : ""}{filteredAverage ? ` · filter ${filteredAverage.label}` : ""}</small>
         </section>
+        </PanelBoundary>
       )}
 
       {(view === "overview" || view === "spend") && (
+        <PanelBoundary title="Categories and merchants">
         <section className="grid two">
           <article className="panel">
             <header><h2>Categories</h2>{category && <button className="text" onClick={() => { setCategory(null); setMerchant(null); }}>Show all</button>}</header>
             <div className="bars">
               {categories.map((row) => (
-                <button key={row.name} className={category === row.name ? "bar selected" : "bar"} onClick={() => { setCategory(category === row.name ? null : row.name); setMerchant(null); setView("spend"); }}>
+                <button key={row.name} className={category === row.name ? "bar selected" : "bar"} onClick={() => { setCategory(category === row.name ? null : row.name); setMerchant(null); }}>
                   <div><span>{prettyCategory(row.name)}</span><b>{money.format(row.amount)}</b></div>
                   <i style={{ width: `${Math.max(4, row.amount / catMax * 100)}%` }} />
                 </button>
@@ -380,9 +401,11 @@ export default function Dashboard() {
             </div>
           </article>
         </section>
+        </PanelBoundary>
       )}
 
       {(view === "overview" || view === "cash") && (
+        <PanelBoundary title="Trend and calendar">
         <section className="grid two">
           <article className="panel">
             <header><h2>Monthly trend</h2><small>Spending vs income</small></header>
@@ -390,8 +413,8 @@ export default function Dashboard() {
               {trend.map((point) => (
                 <div key={point.month} className="trendCol">
                   <div className="trendBars">
-                    <i className="spend" style={{ height: `${point.expenses / trendMax * 100}%` }} />
-                    <i className="income" style={{ height: `${point.income / trendMax * 100}%` }} />
+                    <i className="spend" style={{ height: `${point.expenses / trendMaxSafe * 100}%` }} />
+                    <i className="income" style={{ height: `${point.income / trendMaxSafe * 100}%` }} />
                   </div>
                   <span>{point.month.slice(5)}</span>
                 </div>
@@ -402,14 +425,16 @@ export default function Dashboard() {
             <header><h2>Calendar heatmap</h2><small>Daily spending</small></header>
             <div className="heat">
               {days.map((day) => (
-                <i key={day.date} title={`${day.date}: ${money.format(day.expenses)}`} style={{ opacity: 0.18 + (day.expenses / heatMax) * 0.82 }} />
+                <i key={day.date} title={`${day.date}: ${money.format(day.expenses)}`} style={{ opacity: 0.18 + (day.expenses / heatMaxSafe) * 0.82 }} />
               ))}
             </div>
           </article>
         </section>
+        </PanelBoundary>
       )}
 
       {(view === "overview" || view === "cash") && (
+        <PanelBoundary title="Accounts and alerts">
         <section className="grid two">
           <article className="panel">
             <header><h2>Accounts & cards</h2></header>
@@ -436,9 +461,11 @@ export default function Dashboard() {
             </div>
           </article>
         </section>
+        </PanelBoundary>
       )}
 
       {(view === "overview" || view === "cash") && (
+        <PanelBoundary title="Subscriptions and bills">
         <section className="grid two">
           <article className="panel">
             <header><h2>Subscriptions</h2><small>Estimated monthly cost</small></header>
@@ -449,9 +476,11 @@ export default function Dashboard() {
             <RecurringList items={recurring.filter((item) => item.kind === "bill" || item.kind === "other")} />
           </article>
         </section>
+        </PanelBoundary>
       )}
 
       {(view === "overview" || view === "invest") && (
+        <PanelBoundary title="Investment activity">
         <section className="panel">
           <header><h2>Investment activity</h2><small>Dividends, contributions, buys and sells stay out of household spending</small></header>
           <div className="investGrid">
@@ -477,9 +506,11 @@ export default function Dashboard() {
             </div>
           )}
         </section>
+        </PanelBoundary>
       )}
 
       {(view === "overview" || view === "activity") && (
+        <PanelBoundary title="Transactions">
         <section className="panel">
           <header>
             <h2>Transactions</h2>
@@ -520,8 +551,10 @@ export default function Dashboard() {
             <VirtualTable rows={visibleTx} reviewedIds={reviewedIds} />
           )}
         </section>
+        </PanelBoundary>
       )}
 
+      <PanelBoundary title="Source freshness">
       <section className="panel">
         <header><h2>Source freshness</h2><small>Latest Sync log run for each account</small></header>
         <div className="freshGrid">
@@ -542,6 +575,7 @@ export default function Dashboard() {
         {totals.reviewCount > 0 && <p className="reviewNote">{totals.reviewCount} cash row{totals.reviewCount === 1 ? "" : "s"} in this range {totals.reviewCount === 1 ? "is" : "are"} marked needs_review.</p>}
         {ledger && ledger.duplicatesDropped > 0 && <p className="reviewNote">{ledger.duplicatesDropped} duplicate provider ID{ledger.duplicatesDropped === 1 ? "" : "s"} {ledger.duplicatesDropped === 1 ? "was" : "were"} ignored.</p>}
       </section>
+      </PanelBoundary>
 
       <footer>
         Transfers, card payments, and internal moves are excluded from spending and income. Refunds net against spending. Target card payments are estimated because those purchases are not imported as card rows.
