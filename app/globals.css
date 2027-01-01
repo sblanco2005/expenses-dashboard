@@ -104,6 +104,18 @@ h2 { font-size: 22px; }
 .fresh summary { cursor: pointer; color: var(--gold); }
 .reviewTools, .reviewActions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .reviewTools { margin: 0 0 12px; }
+.planner h3 { margin: 0 0 10px; font-size: 16px; }
+.planner input, .planner input[type="range"] { width: 100%; background: #10171c; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
+.planner input[type="range"] { padding: 0; accent-color: #e2b15a; }
+.planner label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.plannerHero { grid-template-columns: repeat(4, 1fr); }
+.plannerTrend { margin: 8px 0 16px; max-width: 100%; overflow-x: auto; }
+.plannerTrend .trendBars { max-width: 28px; }
+.plannerTrend .trendCol { min-width: 28px; }
+.reviewActions input { width: 92px; background: #10171c; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; color: var(--text); }
+@media (max-width: 680px) {
+  .plannerHero { grid-template-columns: 1fr 1fr; }
+}
 footer { margin-top: 8px; font-size: 13px; line-height: 1.5; }
 @media (max-width: 980px) {
   .hero, .grid.two { grid-template-columns: 1fr 1fr; }

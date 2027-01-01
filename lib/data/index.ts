@@ -16,3 +16,5 @@ export {
   reviewKey,
 } from "./reviewed";
 export type { ReviewedStore } from "./reviewed";
+export { SCENARIO_STORAGE_KEY, browserScenarioStore, createScenarioStore } from "./scenarios";
+export type { ScenarioBook, ScenarioStore } from "./scenarios";

@@ -30,7 +30,9 @@ import {
   summarize,
   type SourceFilter,
 } from "../lib/finance/ledger";
-import { browserReviewedStore, fetchGoogleEmail, loadSampleLedger, markReviewed, sheetsSource, unmarkReviewed } from "../lib/data";
+import { browserReviewedStore, browserScenarioStore, fetchGoogleEmail, loadSampleLedger, markReviewed, sheetsSource, unmarkReviewed } from "../lib/data";
+import type { ScenarioBook } from "../lib/data/scenarios";
+import { PlannerPanel } from "./planner";
 import { needsReview } from "../lib/finance/classify";
 import type { Ledger } from "../lib/data/types";
 import {
@@ -57,7 +59,7 @@ const PRESETS: { id: RangePreset; label: string }[] = [
   { id: "all", label: "All time" },
 ];
 
-type View = "overview" | "spend" | "cash" | "invest" | "activity";
+type View = "overview" | "planner" | "spend" | "cash" | "invest" | "activity";
 
 export default function Dashboard() {
   const today = todayEt();
@@ -79,6 +81,8 @@ export default function Dashboard() {
   const [reviewedIds, setReviewedIds] = useState<string[]>([]);
   const [showReviewed, setShowReviewed] = useState(false);
   const reviewedStore = useRef(browserReviewedStore());
+  const scenarioStore = useRef(browserScenarioStore());
+  const [scenarioBook, setScenarioBook] = useState<ScenarioBook | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [clientId, setClientId] = useState("");
   const [allowedEmail, setAllowedEmail] = useState("");
@@ -164,6 +168,8 @@ export default function Dashboard() {
   useEffect(() => {
     reviewedStore.current = browserReviewedStore();
     setReviewedIds(reviewedStore.current.read());
+    scenarioStore.current = browserScenarioStore();
+    setScenarioBook(scenarioStore.current.read());
     setClientId(readClientId());
     setAllowedEmail(readAllowedEmail());
     const params = new URLSearchParams(window.location.search);
@@ -251,6 +257,7 @@ export default function Dashboard() {
       <nav className="views">
         {([
           ["overview", "Overview"],
+          ["planner", "Planner"],
           ["spend", "Spending"],
           ["cash", "Cash flow"],
           ["invest", "Investments"],
@@ -291,6 +298,17 @@ export default function Dashboard() {
       )}
 
       <p className="rangeLabel">{range.label} · {formatRangeLabel(range.start, range.end)}</p>
+
+      {view === "planner" && scenarioBook && (
+        <PlannerPanel
+          spendRows={periodRows}
+          incomeRows={incomeRows}
+          range={range}
+          today={today}
+          book={scenarioBook}
+          onChange={(book) => { scenarioStore.current.write(book); setScenarioBook(book); }}
+        />
+      )}
 
       <section className="hero">
         <article className="heroMain">
