@@ -84,6 +84,24 @@ test("required take-home and gross-up follow the stated assumptions", () => {
   assert.equal(Number(gross.toFixed(2)), Number(((5000 * 12) / (1 - 0.35 - 0.07 - 0.03)).toFixed(2)));
 });
 
+test("overview averages use the same complete-month planner math", () => {
+  const spend = [
+    row({ id: "a", date: "2026-01-10", amount: 400 }),
+    row({ id: "b", date: "2026-02-10", amount: 600 }),
+    row({ id: "c", date: "2026-03-04", amount: 900 }),
+  ];
+  const income = [
+    row({ id: "i1", date: "2026-01-01", amount: -1500, category: "INCOME", merchant: "Payroll" }),
+    row({ id: "i2", date: "2026-02-01", amount: -1500, category: "INCOME", merchant: "Payroll" }),
+  ];
+  const plan = buildPlanner(spend, income, { start: "2026-01-01", end: "2026-03-10", preset: "custom", label: "Custom" }, "2026-03-10", scenario);
+  assert.equal(plan.actual.months, 2);
+  assert.equal(plan.actual.spend, 500);
+  assert.equal(plan.actual.income, 1500);
+  assert.equal(plan.actual.gap, 1000);
+  assert.deepEqual(plan.partialMonths, ["2026-03"]);
+});
+
 test("planner reports adjusted averages after a scenario rule", () => {
   const spend = [
     row({ id: "a", date: "2026-01-10", amount: 1000, merchant: "Harbor Tax Office" }),

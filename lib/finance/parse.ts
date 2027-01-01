@@ -3,6 +3,7 @@ import { foldBlankMasks, institutionLabel, normalizeInstitution } from "./source
 import type {
   CashSource,
   CashTransaction,
+  HoldingSnapshot,
   InvestSource,
   InvestmentActivity,
   Ledger,
@@ -294,6 +295,45 @@ function parseInvestmentTable(table: SheetTable, source: InvestSource, fallbackA
   return out;
 }
 
+const HOLDINGS_HEADERS = ["snapshot_date", "institution", "account_last4", "account_name", "symbol", "description", "quantity", "price", "value"];
+
+export function parseHoldings(table: SheetTable | null | undefined): HoldingSnapshot[] {
+  if (!table || HOLDINGS_HEADERS.some((name) => headerIndex(table.headers, name) < 0)) return [];
+  return table.rows.flatMap((row) => {
+    const snapshotDate = parseSheetDate(cell(row, table.headers, "snapshot_date"));
+    const institution = institutionLabel(text(cell(row, table.headers, "institution")));
+    if (!snapshotDate || !institution) return [];
+    return [{
+      snapshotDate,
+      institution,
+      accountMask: last4(cell(row, table.headers, "account_last4")),
+      accountName: text(cell(row, table.headers, "account_name")) || institution,
+      symbol: text(cell(row, table.headers, "symbol")),
+      description: text(cell(row, table.headers, "description")),
+      quantity: cell(row, table.headers, "quantity") === "" || cell(row, table.headers, "quantity") === undefined ? null : num(cell(row, table.headers, "quantity")),
+      price: cell(row, table.headers, "price") === "" || cell(row, table.headers, "price") === undefined ? null : num(cell(row, table.headers, "price")),
+      value: num(cell(row, table.headers, "value")),
+    }];
+  });
+}
+
+export function latestHoldingsByInstitution(rows: HoldingSnapshot[]): { institution: string; snapshotDate: string; value: number; positions: number }[] {
+  const latest = new Map<string, string>();
+  for (const row of rows) {
+    const current = latest.get(row.institution);
+    if (!current || row.snapshotDate > current) latest.set(row.institution, row.snapshotDate);
+  }
+  return [...latest.entries()].map(([institution, snapshotDate]) => {
+    const slice = rows.filter((row) => row.institution === institution && row.snapshotDate === snapshotDate);
+    return {
+      institution,
+      snapshotDate,
+      value: slice.reduce((sum, row) => sum + row.value, 0),
+      positions: slice.length,
+    };
+  }).sort((a, b) => a.institution.localeCompare(b.institution));
+}
+
 export function parseSyncLog(table: SheetTable): SyncEntry[] {
   requireHeaders(table, SYNC_HEADERS, "Sync log");
   return table.rows.flatMap((row) => {
@@ -362,6 +402,7 @@ export async function ledgerFromWorkbook(workbook: RawWorkbook, mode: "live" | "
     cash: cashRows.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
     investments: investmentRows.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
     syncLog,
+    holdings: parseHoldings(workbook.holdings),
     loadedAt: new Date().toISOString(),
     mode,
     duplicatesDropped: cash.dropped + investments.dropped,

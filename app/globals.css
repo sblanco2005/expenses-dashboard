@@ -104,6 +104,11 @@ h2 { font-size: 22px; }
 .fresh summary { cursor: pointer; color: var(--gold); }
 .reviewTools, .reviewActions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .reviewTools { margin: 0 0 12px; }
+.averagesRow header { margin-bottom: 10px; }
+.averagesGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.averagesGrid span { display: block; color: var(--muted); font-size: 12px; }
+.averagesGrid strong { display: block; margin-top: 4px; font-size: 20px; }
+.averagesRow small { display: block; margin-top: 10px; color: var(--muted); }
 .planner h3 { margin: 0 0 10px; font-size: 16px; }
 .planner input, .planner input[type="range"] { width: 100%; background: #10171c; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
 .planner input[type="range"] { padding: 0; accent-color: #e2b15a; }

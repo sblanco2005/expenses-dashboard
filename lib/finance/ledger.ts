@@ -279,7 +279,7 @@ export function investmentSummaries(rows: InvestmentActivity[], range: DateRange
   return sources.map((source) => {
     const slice = rows.filter((row) => row.source === source && inRange(row.date, range.start, range.end) && row.type !== "position");
     const summary: InvestSummary = {
-      source,
+      source: source[0].toUpperCase() + source.slice(1),
       dividends: 0,
       contributions: 0,
       buys: 0,

@@ -117,6 +117,15 @@ export function sampleWorkbook(): RawWorkbook {
     empower: table(INVEST_HEADER, empower),
     vanguard: table(VANGUARD_HEADER, vanguard),
     syncLog: table(SYNC_HEADER, sync),
+    holdings: table(
+      ["snapshot_date", "institution", "account_last4", "account_name", "symbol", "description", "quantity", "price", "value"],
+      [
+        ["2026-12-31", "fidelity", "1001", "Sample 401k", "IDX500", "Sample index fund", 110, 42, 4620],
+        ["2026-12-31", "Betterment", "2002", "Sample Brokerage", "VTI", "Sample total market", 22, 255, 5610],
+        ["2026-08-26", "Empower", "3003", "Sample Workplace Plan", "LIFE2040", "Older snapshot", 800, 20, 16000],
+        ["2026-12-31", "Empower", "3003", "Sample Workplace Plan", "LIFE2040", "Sample target fund", 840, 21, 17640],
+      ],
+    ),
   };
 }
 

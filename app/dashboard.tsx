@@ -21,7 +21,6 @@ import {
   historyStart,
   incomeBaseline,
   investmentSummaries,
-  latestHoldings,
   merchantBreakdown,
   monthlyTrend,
   prepareLedger,
@@ -33,6 +32,9 @@ import {
 import { browserReviewedStore, browserScenarioStore, fetchGoogleEmail, loadSampleLedger, markReviewed, sheetsSource, unmarkReviewed } from "../lib/data";
 import type { ScenarioBook } from "../lib/data/scenarios";
 import { PlannerPanel } from "./planner";
+import { buildPlanner } from "../lib/finance/planner";
+import { latestHoldingsByInstitution } from "../lib/finance/parse";
+import { institutionLabel } from "../lib/finance/sources";
 import { needsReview } from "../lib/finance/classify";
 import type { Ledger } from "../lib/data/types";
 import {
@@ -119,7 +121,12 @@ export default function Dashboard() {
     ];
     return rows.filter((row) => showReviewed || !reviewedIds.includes(row.id));
   }, [periodRows, ledger, range, reviewedIds, showReviewed]);
-  const holdings = useMemo(() => (ledger ? latestHoldings(ledger.investments) : []), [ledger]);
+  const holdings = useMemo(() => (ledger ? latestHoldingsByInstitution(ledger.holdings) : []), [ledger]);
+  const overviewPlan = useMemo(() => {
+    const scenario = scenarioBook?.scenarios.find((item) => item.id === scenarioBook.activeId) ?? scenarioBook?.scenarios[0];
+    if (!scenario) return null;
+    return buildPlanner(periodRows, incomeRows, range, today, scenario);
+  }, [periodRows, incomeRows, range, today, scenarioBook]);
   const visibleTx = useMemo(() => {
     let rows = periodRows;
     if (kind === "review") rows = rows.filter((row) => needsReview(row.reconciliationStatus) && (showReviewed || !reviewedIds.includes(row.id)));
@@ -325,6 +332,27 @@ export default function Dashboard() {
         <Metric label="Refunds netted" value={money.format(totals.refunds)} detail="Credits reduce spending" />
       </section>
 
+      {view === "overview" && overviewPlan && (
+        <section className="panel averagesRow" aria-label="Monthly averages">
+          <header>
+            <h2>Monthly averages</h2>
+            <button className="text" onClick={() => setView("planner")}>Open Planner →</button>
+          </header>
+          <div className="averagesGrid">
+            <div><span>Avg monthly spend</span><strong>{money.format(overviewPlan.actual.spend)}</strong></div>
+            <div><span>Avg monthly income</span><strong>{money.format(overviewPlan.actual.income)}</strong></div>
+            <div><span>Avg monthly gap</span><strong>{money.format(overviewPlan.actual.gap)}</strong></div>
+            {scenarioBook && scenarioBook.scenarios.some((item) => item.rules.length > 0 || item.savingsRate > 0) && (
+              <>
+                <div><span>Adjusted avg spend</span><strong>{money.format(overviewPlan.adjusted.spend)}</strong></div>
+                <div><span>Required monthly take-home</span><strong>{money.format(overviewPlan.takeHome)}</strong></div>
+              </>
+            )}
+          </div>
+          <small>{overviewPlan.actual.months} complete month{overviewPlan.actual.months === 1 ? "" : "s"}{overviewPlan.partialMonths.length ? ` · partial months left out: ${overviewPlan.partialMonths.join(", ")}` : ""}</small>
+        </section>
+      )}
+
       {(view === "overview" || view === "spend") && (
         <section className="grid two">
           <article className="panel">
@@ -429,7 +457,7 @@ export default function Dashboard() {
           <div className="investGrid">
             {investments.map((row) => (
               <div key={row.source} className="investCard">
-                <b>{row.source}</b>
+                <b>{institutionLabel(row.source)}</b>
                 <dl>
                   <div><dt>Dividends</dt><dd>{money.format(row.dividends)}</dd></div>
                   <div><dt>Contributions</dt><dd>{money.format(row.contributions)}</dd></div>
@@ -437,14 +465,14 @@ export default function Dashboard() {
                   <div><dt>Sells</dt><dd>{money.format(row.sells)}</dd></div>
                   <div><dt>Fees</dt><dd>{money.format(row.fees)}</dd></div>
                 </dl>
-                {row.reviewCount > 0 && <em>{row.reviewCount} rows need review</em>}
+                {row.reviewCount > 0 && <em>{row.reviewCount} row{row.reviewCount === 1 ? "" : "s"} need review</em>}
               </div>
             ))}
           </div>
           {holdings.length > 0 && (
             <div className="holdings">
               {holdings.map((row) => (
-                <p key={row.source}><b>{row.source}</b> latest snapshot {row.asOf || "—"} · {row.positions} positions · {compact.format(row.value)} <span>estimated from opening positions</span></p>
+                <p key={row.institution}><b>{row.institution}</b> snapshot {row.snapshotDate} · {row.positions} position{row.positions === 1 ? "" : "s"} · {compact.format(row.value)}</p>
               ))}
             </div>
           )}

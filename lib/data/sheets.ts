@@ -42,7 +42,26 @@ export async function fetchDashboardWorkbook(accessToken: string, sheetId = DASH
     empower: byTab(6),
     vanguard: byTab(7),
     syncLog: byTab(8),
+    holdings: await fetchHoldingsTab(accessToken, sheetId),
   };
+}
+
+async function fetchHoldingsTab(accessToken: string, sheetId: string): Promise<RawWorkbook["holdings"]> {
+  const meta = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`,
+    { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store" },
+  );
+  const info = await meta.json() as { sheets?: { properties?: { title?: string } }[] };
+  if (!meta.ok) return null;
+  const present = (info.sheets ?? []).some((sheet) => sheet.properties?.title === SHEET_TABS.holdings);
+  if (!present) return null;
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent("'Holdings'")}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
+    { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store" },
+  );
+  const payload = await response.json() as { values?: unknown[][] };
+  if (!response.ok) return null;
+  return tableFromValues(payload.values ?? []);
 }
 
 export async function fetchGoogleEmail(accessToken: string): Promise<string> {

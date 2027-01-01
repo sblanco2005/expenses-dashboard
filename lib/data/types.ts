@@ -52,10 +52,23 @@ export type SyncEntry = {
   notes: string;
 };
 
+export type HoldingSnapshot = {
+  snapshotDate: string;
+  institution: string;
+  accountMask: string | null;
+  accountName: string;
+  symbol: string;
+  description: string;
+  quantity: number | null;
+  price: number | null;
+  value: number;
+};
+
 export type Ledger = {
   cash: CashTransaction[];
   investments: InvestmentActivity[];
   syncLog: SyncEntry[];
+  holdings: HoldingSnapshot[];
   loadedAt: string;
   mode: "live" | "sample";
   duplicatesDropped: number;
@@ -73,6 +86,7 @@ export type RawWorkbook = {
   empower: SheetTable;
   vanguard: SheetTable;
   syncLog: SheetTable;
+  holdings?: SheetTable | null;
 };
 
 export interface DataSource {

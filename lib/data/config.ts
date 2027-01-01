@@ -11,6 +11,7 @@ export const SHEET_TABS = {
   empower: "Empower",
   vanguard: "Vanguard",
   syncLog: "Sync log",
+  holdings: "Holdings",
 } as const;
 
 export const GOOGLE_SCOPES = [
