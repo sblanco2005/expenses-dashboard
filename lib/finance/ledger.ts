@@ -1,6 +1,7 @@
 import { inRange, monthKey, type DateRange } from "./dates";
 import { classifyAll, merchantKey, needsReview, prettyCategory, type ClassifiedCash } from "./classify";
 import type { CashSource, InvestmentActivity, Ledger, SourceId, SyncEntry } from "../data/types";
+import { accountLabel, cleanSyncNotes, compareInstitutions, foldBlankMasks, normalizeInstitution } from "./sources";
 
 export type SourceFilter = "all" | CashSource;
 
@@ -64,11 +65,14 @@ export type InvestSummary = {
 
 export type Freshness = {
   source: string;
+  institution: string;
+  mask: string | null;
   lastRun: string | null;
   providerUpdatedAt: string | null;
   status: string;
   rowsAppended: number;
   notes: string;
+  flaggedOpen: number;
 };
 
 const CARD_SOURCES = new Set(["chase", "gemini", "apple-card"]);
@@ -77,7 +81,8 @@ export function filterCash(rows: ClassifiedCash[], range: DateRange, source: Sou
   return rows.filter((row) => inRange(row.date, range.start, range.end) && (source === "all" || row.source === source));
 }
 
-export function summarize(rows: ClassifiedCash[], incomeRows: ClassifiedCash[]): Totals {
+export function summarize(rows: ClassifiedCash[], incomeRows: ClassifiedCash[], reviewed: Iterable<string> = []): Totals {
+  const reviewedIds = new Set(reviewed);
   let spent = 0;
   let refunds = 0;
   let transfers = 0;
@@ -85,7 +90,7 @@ export function summarize(rows: ClassifiedCash[], incomeRows: ClassifiedCash[]):
   let reviewCount = 0;
   let transactionCount = 0;
   for (const row of rows) {
-    if (needsReview(row.reconciliationStatus)) reviewCount += 1;
+    if (needsReview(row.reconciliationStatus) && !reviewedIds.has(row.id)) reviewCount += 1;
     if (row.kind === "transfer") transfers += Math.abs(row.amount);
     if (row.kind === "spend" || row.kind === "refund") {
       spent += row.spendAmount;
@@ -169,10 +174,10 @@ export function dailySpend(rows: ClassifiedCash[]): DayPoint[] {
 export function accountSlices(rows: ClassifiedCash[], incomeRows: ClassifiedCash[]): AccountSlice[] {
   const map = new Map<string, AccountSlice>();
   for (const row of rows) {
-    const id = `${row.source}:${row.accountMask ?? "card"}`;
+    const id = `${normalizeInstitution(row.source) ?? row.source}:${row.accountMask ?? "card"}`;
     const current = map.get(id) ?? {
       id,
-      name: row.accountMask ? `${row.accountName} ••${row.accountMask}` : row.accountName,
+      name: accountLabel(row.source, row.accountMask),
       mask: row.accountMask,
       spent: 0,
       income: 0,
@@ -185,10 +190,10 @@ export function accountSlices(rows: ClassifiedCash[], incomeRows: ClassifiedCash
     map.set(id, current);
   }
   for (const row of incomeRows) {
-    const id = `${row.source}:${row.accountMask ?? "card"}`;
+    const id = `${normalizeInstitution(row.source) ?? row.source}:${row.accountMask ?? "card"}`;
     const current = map.get(id) ?? {
       id,
-      name: row.accountMask ? `${row.accountName} ••${row.accountMask}` : row.accountName,
+      name: accountLabel(row.source, row.accountMask),
       mask: row.accountMask,
       spent: 0,
       income: 0,
@@ -197,7 +202,7 @@ export function accountSlices(rows: ClassifiedCash[], incomeRows: ClassifiedCash
     current.income += row.incomeAmount;
     map.set(id, current);
   }
-  return [...map.values()].sort((a, b) => b.spent - a.spent);
+  return [...map.values()].sort((a, b) => compareInstitutions(a.name, b.name) || b.spent - a.spent);
 }
 
 const SUBSCRIPTION = /subscription|stream|spotify|netflix|hulu|disney|youtube|apple\.com\/bill|apple services|google|chatgpt|openai|anthropic|claude|audible|gym|fitness|club|membership|software|internet|xfinity|icloud/;
@@ -211,7 +216,7 @@ export function detectRecurring(rows: ClassifiedCash[]): RecurringItem[] {
     const group = groups.get(key) ?? {
       merchant: row.merchant,
       category: row.category,
-      account: row.accountMask ? `${row.accountName} ••${row.accountMask}` : row.accountName,
+      account: accountLabel(row.source, row.accountMask),
       months: new Map<string, number>(),
       lastDate: row.date,
     };
@@ -268,7 +273,8 @@ function absAmount(value: number): number {
   return Math.abs(value);
 }
 
-export function investmentSummaries(rows: InvestmentActivity[], range: DateRange): InvestSummary[] {
+export function investmentSummaries(rows: InvestmentActivity[], range: DateRange, reviewed: Iterable<string> = []): InvestSummary[] {
+  const reviewedIds = new Set(reviewed);
   const sources = ["fidelity", "betterment", "empower", "vanguard"] as const;
   return sources.map((source) => {
     const slice = rows.filter((row) => row.source === source && inRange(row.date, range.start, range.end) && row.type !== "position");
@@ -284,7 +290,7 @@ export function investmentSummaries(rows: InvestmentActivity[], range: DateRange
       latestDate: slice[0]?.date ?? null,
     };
     for (const row of slice) {
-      if (needsReview(row.reconciliationStatus)) summary.reviewCount += 1;
+      if (needsReview(row.reconciliationStatus) && !reviewedIds.has(row.id)) summary.reviewCount += 1;
       const subtype = `${row.type} ${row.subtype} ${row.description}`.toLowerCase();
       if (subtype.includes("dividend")) summary.dividends += absAmount(row.amount);
       else if (subtype.includes("contribution")) summary.contributions += absAmount(row.amount);
@@ -312,36 +318,49 @@ export function latestHoldings(rows: InvestmentActivity[]): { source: string; as
   }).filter((row) => row.positions > 0);
 }
 
-const SOURCE_ALIASES: Record<string, string> = {
-  chase: "Chase",
-  "wells fargo": "Wells Fargo",
-  wellsfargo: "Wells Fargo",
-  gemini: "Gemini",
-  applecard: "Apple Card",
-  "apple card": "Apple Card",
-  fidelity: "Fidelity",
-  betterment: "Betterment",
-  empower: "Empower",
-  vanguard: "Vanguard",
-};
-
-export function sourceFreshness(log: SyncEntry[]): Freshness[] {
+export function sourceFreshness(
+  log: SyncEntry[],
+  flagged: { source: string; accountMask: string | null; id: string; reconciliationStatus: string }[] = [],
+  reviewed: Iterable<string> = [],
+): Freshness[] {
+  const reviewedIds = new Set(reviewed);
+  const folded = foldBlankMasks(log.map((entry) => ({
+    institution: entry.source,
+    mask: entry.accountMask,
+    at: entry.runAt,
+    entry,
+  }))).map((item) => ({ ...item.entry, accountMask: item.mask }));
   const latest = new Map<string, SyncEntry>();
-  for (const entry of log) {
-    const key = `${entry.source}|${entry.accountMask ?? ""}`;
+  for (const entry of folded) {
+    const institution = normalizeInstitution(entry.source) ?? entry.source;
+    const key = `${institution}|${entry.accountMask ?? ""}`;
     const current = latest.get(key);
-    if (!current || entry.runAt > current.runAt) latest.set(key, entry);
+    if (!current || entry.runAt >= current.runAt) latest.set(key, entry);
   }
   return [...latest.values()]
-    .map((entry) => ({
-      source: `${SOURCE_ALIASES[entry.source.toLowerCase()] ?? entry.source}${entry.accountMask ? ` ••${entry.accountMask}` : ""}`,
-      lastRun: entry.runAt,
-      providerUpdatedAt: entry.providerUpdatedAt,
-      status: entry.status,
-      rowsAppended: entry.rowsAppended,
-      notes: entry.notes,
-    }))
-    .sort((a, b) => a.source.localeCompare(b.source));
+    .map((entry) => {
+      const institution = normalizeInstitution(entry.source) ?? entry.source;
+      const open = flagged.filter((row) => {
+        const rowInstitution = normalizeInstitution(row.source) ?? row.source;
+        return rowInstitution === institution
+          && (row.accountMask ?? "") === (entry.accountMask ?? "")
+          && needsReview(row.reconciliationStatus)
+          && !reviewedIds.has(row.id);
+      }).length;
+      const cleared = /needs_review/i.test(entry.status) && open === 0;
+      return {
+        source: accountLabel(entry.source, entry.accountMask),
+        institution: String(institution),
+        mask: entry.accountMask,
+        lastRun: entry.runAt,
+        providerUpdatedAt: entry.providerUpdatedAt,
+        status: cleared ? "success" : entry.status,
+        rowsAppended: entry.rowsAppended,
+        notes: cleanSyncNotes(entry.notes),
+        flaggedOpen: open,
+      };
+    })
+    .sort((a, b) => compareInstitutions(a.institution, b.institution) || (a.mask ?? "").localeCompare(b.mask ?? ""));
 }
 
 export function historyStart(ledger: Ledger): string | undefined {

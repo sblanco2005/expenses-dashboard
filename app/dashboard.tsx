@@ -30,7 +30,8 @@ import {
   summarize,
   type SourceFilter,
 } from "../lib/finance/ledger";
-import { fetchGoogleEmail, loadSampleLedger, sheetsSource } from "../lib/data";
+import { browserReviewedStore, fetchGoogleEmail, loadSampleLedger, markReviewed, sheetsSource, unmarkReviewed } from "../lib/data";
+import { needsReview } from "../lib/finance/classify";
 import type { Ledger } from "../lib/data/types";
 import {
   readAllowedEmail,
@@ -74,7 +75,10 @@ export default function Dashboard() {
   const [category, setCategory] = useState<string | null>(null);
   const [merchant, setMerchant] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<"all" | "spend" | "income" | "transfer" | "refund">("all");
+  const [kind, setKind] = useState<"all" | "spend" | "income" | "transfer" | "refund" | "review">("all");
+  const [reviewedIds, setReviewedIds] = useState<string[]>([]);
+  const [showReviewed, setShowReviewed] = useState(false);
+  const reviewedStore = useRef(browserReviewedStore());
   const [setupOpen, setSetupOpen] = useState(false);
   const [clientId, setClientId] = useState("");
   const [allowedEmail, setAllowedEmail] = useState("");
@@ -91,7 +95,7 @@ export default function Dashboard() {
   const priorRows = useMemo(() => filterCash(classified, prior, source), [classified, prior, source]);
   const incomeRows = useMemo(() => incomeBaseline(classified, range), [classified, range]);
   const priorIncome = useMemo(() => incomeBaseline(classified, prior), [classified, prior]);
-  const totals = useMemo(() => summarize(periodRows, incomeRows), [periodRows, incomeRows]);
+  const totals = useMemo(() => summarize(periodRows, incomeRows, reviewedIds), [periodRows, incomeRows, reviewedIds]);
   const priorTotals = useMemo(() => summarize(priorRows, priorIncome), [priorRows, priorIncome]);
   const categories = useMemo(() => categoryBreakdown(periodRows), [periodRows]);
   const merchants = useMemo(() => merchantBreakdown(periodRows, category), [periodRows, category]);
@@ -100,16 +104,26 @@ export default function Dashboard() {
   const accounts = useMemo(() => accountSlices(periodRows, incomeRows), [periodRows, incomeRows]);
   const recurring = useMemo(() => detectRecurring(classified.filter((row) => source === "all" || row.source === source)), [classified, source]);
   const alerts = useMemo(() => detectAlerts(periodRows, classified), [periodRows, classified]);
-  const freshness = useMemo(() => (ledger ? sourceFreshness(ledger.syncLog) : []), [ledger]);
-  const investments = useMemo(() => (ledger ? investmentSummaries(ledger.investments, range) : []), [ledger, range]);
+  const freshness = useMemo(() => (ledger ? sourceFreshness(ledger.syncLog, [...classified, ...ledger.investments], reviewedIds) : []), [ledger, classified, reviewedIds]);
+  const investments = useMemo(() => (ledger ? investmentSummaries(ledger.investments, range, reviewedIds) : []), [ledger, range, reviewedIds]);
+  const reviewRows = useMemo(() => {
+    const cash = periodRows.filter((row) => needsReview(row.reconciliationStatus));
+    const invest = (ledger?.investments ?? []).filter((row) => needsReview(row.reconciliationStatus) && row.date >= range.start && row.date <= range.end);
+    const rows = [
+      ...cash.map((row) => ({ id: row.id, date: row.date, title: row.merchant, detail: `${row.accountName}${row.accountMask ? ` ••${row.accountMask}` : ""}`, amount: row.amount })),
+      ...invest.map((row) => ({ id: row.id, date: row.date, title: row.description || row.symbol, detail: `${row.accountName}${row.accountMask ? ` ••${row.accountMask}` : ""}`, amount: row.amount })),
+    ];
+    return rows.filter((row) => showReviewed || !reviewedIds.includes(row.id));
+  }, [periodRows, ledger, range, reviewedIds, showReviewed]);
   const holdings = useMemo(() => (ledger ? latestHoldings(ledger.investments) : []), [ledger]);
   const visibleTx = useMemo(() => {
     let rows = periodRows;
-    if (kind !== "all") rows = rows.filter((row) => row.kind === kind || (kind === "spend" && row.kind === "refund"));
+    if (kind === "review") rows = rows.filter((row) => needsReview(row.reconciliationStatus) && (showReviewed || !reviewedIds.includes(row.id)));
+    else if (kind !== "all") rows = rows.filter((row) => row.kind === kind || (kind === "spend" && row.kind === "refund"));
     if (category) rows = rows.filter((row) => row.category === category || (kind === "income" && row.kind === "income"));
     if (merchant) rows = rows.filter((row) => row.merchant === merchant);
     return searchTransactions(rows, query);
-  }, [periodRows, kind, category, merchant, query]);
+  }, [periodRows, kind, category, merchant, query, reviewedIds, showReviewed]);
 
   async function loadSample() {
     const id = ++requestId.current;
@@ -148,6 +162,8 @@ export default function Dashboard() {
   }
 
   useEffect(() => {
+    reviewedStore.current = browserReviewedStore();
+    setReviewedIds(reviewedStore.current.read());
     setClientId(readClientId());
     setAllowedEmail(readAllowedEmail());
     const params = new URLSearchParams(window.location.search);
@@ -421,17 +437,42 @@ export default function Dashboard() {
         <section className="panel">
           <header>
             <h2>Transactions</h2>
-            <small>{qty.format(visibleTx.length)} matches · spend {money.format(visibleTx.reduce((sum, row) => sum + row.spendAmount, 0))} · income {money.format(visibleTx.reduce((sum, row) => sum + row.incomeAmount, 0))}</small>
+            <small>{kind === "review" ? `${qty.format(reviewRows.length)} flagged` : `${qty.format(visibleTx.length)} match${visibleTx.length === 1 ? "" : "es"} · spend ${money.format(visibleTx.reduce((sum, row) => sum + row.spendAmount, 0))} · income ${money.format(visibleTx.reduce((sum, row) => sum + row.incomeAmount, 0))}`}</small>
           </header>
           <div className="tableTools">
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search merchant, category, account…" />
             <div className="chips">
-              {(["all", "spend", "income", "transfer", "refund"] as const).map((id) => (
-                <button key={id} className={kind === id ? "active" : ""} onClick={() => setKind(id)}>{id}</button>
+              {(["all", "spend", "income", "transfer", "refund", "review"] as const).map((id) => (
+                <button key={id} className={kind === id ? "active" : ""} onClick={() => setKind(id)}>{id === "review" ? "needs review" : id}</button>
               ))}
             </div>
           </div>
-          <VirtualTable rows={visibleTx} />
+          {kind === "review" && (
+            <div className="reviewTools">
+              <button className="primary" onClick={() => setReviewedIds(markReviewed(reviewedStore.current, reviewRows.filter((row) => !reviewedIds.includes(row.id)).map((row) => row.id)))}>Mark visible reviewed</button>
+              <button className="ghost" onClick={() => setShowReviewed((value) => !value)}>{showReviewed ? "Hide reviewed" : "Show reviewed"}</button>
+            </div>
+          )}
+          {kind === "review" ? (
+            <div className="stack">
+              {reviewRows.map((row) => (
+                <div key={row.id} className="alertRow">
+                  <div><b>{row.title}</b><small>{row.date} · {row.detail}{reviewedIds.includes(row.id) ? " · reviewed" : " · needs review"}</small></div>
+                  <div className="reviewActions">
+                    <strong>{money.format(Math.abs(row.amount))}</strong>
+                    {reviewedIds.includes(row.id) ? (
+                      <button className="ghost" onClick={() => setReviewedIds(unmarkReviewed(reviewedStore.current, [row.id]))}>Undo</button>
+                    ) : (
+                      <button className="ghost" onClick={() => setReviewedIds(markReviewed(reviewedStore.current, [row.id]))}>Mark reviewed</button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {!reviewRows.length && <p className="empty">No flagged rows left in this range.</p>}
+            </div>
+          ) : (
+            <VirtualTable rows={visibleTx} reviewedIds={reviewedIds} />
+          )}
         </section>
       )}
 
@@ -443,11 +484,17 @@ export default function Dashboard() {
               <b>{row.source}</b>
               <span>{row.lastRun ?? "No sync yet"}</span>
               <small>{row.status}{row.providerUpdatedAt ? ` · provider ${row.providerUpdatedAt}` : ""}</small>
+              {/needs_review/i.test(row.status) && row.notes && (
+                <details>
+                  <summary>Why flagged</summary>
+                  <p>{row.notes}</p>
+                </details>
+              )}
             </div>
           ))}
         </div>
-        {totals.reviewCount > 0 && <p className="reviewNote">{totals.reviewCount} cash rows in this range are marked needs_review.</p>}
-        {ledger && ledger.duplicatesDropped > 0 && <p className="reviewNote">{ledger.duplicatesDropped} duplicate provider IDs were ignored.</p>}
+        {totals.reviewCount > 0 && <p className="reviewNote">{totals.reviewCount} cash row{totals.reviewCount === 1 ? "" : "s"} in this range {totals.reviewCount === 1 ? "is" : "are"} marked needs_review.</p>}
+        {ledger && ledger.duplicatesDropped > 0 && <p className="reviewNote">{ledger.duplicatesDropped} duplicate provider ID{ledger.duplicatesDropped === 1 ? "" : "s"} {ledger.duplicatesDropped === 1 ? "was" : "were"} ignored.</p>}
       </section>
 
       <footer>
@@ -475,7 +522,7 @@ function RecurringList({ items }: { items: { merchant: string; monthly: number; 
   );
 }
 
-function VirtualTable({ rows }: { rows: ReturnType<typeof prepareLedger> }) {
+function VirtualTable({ rows, reviewedIds }: { rows: ReturnType<typeof prepareLedger>; reviewedIds: string[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const rowHeight = 56;
@@ -491,7 +538,7 @@ function VirtualTable({ rows }: { rows: ReturnType<typeof prepareLedger> }) {
             <span>{row.date}</span>
             <div>
               <b>{row.merchant}</b>
-              <small>{row.accountName}{row.accountMask ? ` ••${row.accountMask}` : ""} · {prettyCategory(row.category)}{row.estimated ? " · estimated" : ""}{/needs_review/i.test(row.reconciliationStatus) ? " · needs review" : ""}</small>
+              <small>{row.accountName}{row.accountMask ? ` ••${row.accountMask}` : ""} · {prettyCategory(row.category)}{row.estimated ? " · estimated" : ""}{/needs_review/i.test(row.reconciliationStatus) ? (reviewedIds.includes(row.id) ? " · reviewed" : " · needs review") : ""}</small>
             </div>
             <strong>{row.amount < 0 ? "+" : "−"}{money.format(Math.abs(row.amount))}</strong>
           </div>

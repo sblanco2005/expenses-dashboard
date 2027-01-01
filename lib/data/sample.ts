@@ -83,7 +83,7 @@ export function sampleWorkbook(): RawWorkbook {
     ["bet-buy-1", "2026-06-08", "", "Sample Brokerage", "2002", "brokerage", "VTI", "Trade Activity", 1, 240, 240, 0, "trade", "trade activity", "USD", false, "2026-08-26 17:36:45 ET", "imported"],
   ];
   const empower = [
-    ["emp-pos-1", "2026-08-26", "", "Sample Workplace Plan", "3003", "401k", "LIFE2040", "Opening position", 800, 20, 16000, 0, "position", "opening_position", "USD", false, "2026-08-26 17:47:14 ET", "reconciled_to_statement"],
+    ["emp-pos-1", "2026-08-26", "", "Sample Workplace Plan", "", "401k", "LIFE2040", "Opening position", 800, 20, 16000, 0, "position", "opening_position", "USD", false, "2026-08-26 17:47:14 ET", "reconciled_to_statement"],
     ["emp-con-1", "2026-12-12", "", "Sample Workplace Plan", "3003", "401k", "LIFE2040", "Contribution", 10, 21, 210, 0, "buy", "contribution", "USD", false, "2027-01-01 08:00:00 ET", "imported"],
     ["emp-con-2", "2027-01-01", "", "Sample Workplace Plan", "3003", "401k", "LIFE2040", "Contribution", 11, 21, 231, 0, "buy", "contribution", "USD", false, "2027-01-01 08:00:00 ET", "imported"],
   ];
@@ -96,13 +96,15 @@ export function sampleWorkbook(): RawWorkbook {
   const sync = [
     ["2027-01-01 08:10:00 ET", "Chase", "4412", "2027-01-01 07:40:00 ET", 12, 4, "success", "Sample sync"],
     ["2027-01-01 08:10:00 ET", "Wells Fargo", "2208", "2027-01-01 07:28:00 ET", 18, 6, "success", "Sample sync"],
-    ["2027-01-01 08:10:00 ET", "Gemini", "7781", "2027-01-01 07:55:00 ET", 9, 3, "needs_review", "Sample dispute credit waiting on review"],
+    ["2027-01-01 08:10:00 ET", "Gemini", "7781", "2027-01-01 07:55:00 ET", 9, 3, "needs_review", "Sample dispute credit waiting on review; [object Object],[object Object] already present"],
     ["2027-01-01 08:12:00 ET", "AppleCard", "", "unknown", 20, 5, "success", "Sample Apple Card tab already on the sheet"],
     ["2027-01-01 08:10:00 ET", "Vanguard", "4004", "2027-01-01 07:12:00 ET", 8, 2, "needs_review", "Sample sweep classification"],
     ["2027-01-01 08:10:00 ET", "Fidelity", "1001", "2026-12-31 09:06:00 ET", 6, 2, "needs_review", "Sample fee rows"],
     ["2027-01-01 08:10:00 ET", "Betterment", "2002", "2027-01-01 02:11:00 ET", 5, 1, "success", "Sample sync"],
     ["2027-01-01 08:10:00 ET", "Empower", "3003", "2027-01-01 03:31:00 ET", 3, 1, "success", "Sample sync"],
     ["2026-10-09 12:15:00 ET", "Betterment", "2002", "unknown", 0, 0, "failed", "Older failed run kept for history"],
+    ["2026-10-09 12:00:00 ET", "WellsFargo", "2208", "unknown", 0, 0, "failed", "Stale spelling of the same Wells Fargo account"],
+    ["2026-08-26 17:47:14 ET", "Empower", "", "unknown", 1, 1, "needs_review", "Sample statement valuation with no last4"],
   ];
 
   return {

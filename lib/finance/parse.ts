@@ -1,4 +1,5 @@
 import { parseEtTimestamp, parseSheetDate } from "./dates";
+import { foldBlankMasks, institutionLabel, normalizeInstitution } from "./sources";
 import type {
   CashSource,
   CashTransaction,
@@ -177,7 +178,7 @@ export function parseCashTable(table: SheetTable, source: CashSource, accountNam
     out.push({
       id,
       source,
-      accountName,
+      accountName: institutionLabel(accountName),
       accountMask: last4(cell(row, table.headers, "account_last4")),
       date,
       postingDate: parseSheetDate(cell(row, table.headers, "posting_date")),
@@ -274,8 +275,8 @@ function parseInvestmentTable(table: SheetTable, source: InvestSource, fallbackA
     out.push({
       id,
       source,
-      accountName: text(mapped.account_name) || fallbackAccount,
-      accountMask: last4(mapped.account_last4) ?? (source === "vanguard" ? "2405" : null),
+      accountName: institutionLabel(text(mapped.account_name) || fallbackAccount),
+      accountMask: last4(mapped.account_last4),
       accountType: text(mapped.account_type) || null,
       date,
       symbol: text(mapped.symbol),
@@ -301,7 +302,7 @@ export function parseSyncLog(table: SheetTable): SyncEntry[] {
     if (!runAt || !source) return [];
     return [{
       runAt,
-      source,
+      source: institutionLabel(source),
       accountMask: last4(cell(row, table.headers, "account_last4")),
       providerUpdatedAt: text(cell(row, table.headers, "provider_last_successful_update")) || null,
       rowsExamined: num(cell(row, table.headers, "rows_examined")),
@@ -312,10 +313,16 @@ export function parseSyncLog(table: SheetTable): SyncEntry[] {
   });
 }
 
-export function dedupeById<T extends { id: string }>(rows: T[]): { rows: T[]; dropped: number } {
+export function dedupeKey(row: { id: string; source?: string }): string {
+  const source = normalizeInstitution(row.source) ?? row.source ?? "";
+  return source ? `${source}:${row.id}` : row.id;
+}
+
+export function dedupeById<T extends { id: string; source?: string }>(rows: T[]): { rows: T[]; dropped: number } {
   const seen = new Map<string, T>();
   for (const row of rows) {
-    if (!seen.has(row.id)) seen.set(row.id, row);
+    const key = dedupeKey(row);
+    if (!seen.has(key)) seen.set(key, row);
   }
   return { rows: [...seen.values()], dropped: rows.length - seen.size };
 }
@@ -335,10 +342,26 @@ export async function ledgerFromWorkbook(workbook: RawWorkbook, mode: "live" | "
   ];
   const cash = dedupeById(cashRaw);
   const investments = dedupeById(investRaw);
+  const syncRaw = parseSyncLog(workbook.syncLog);
+  const catalog = [
+    ...cash.rows.map((row) => ({ institution: row.source, mask: row.accountMask, at: row.date })),
+    ...investments.rows.map((row) => ({ institution: row.source, mask: row.accountMask, at: row.date })),
+    ...syncRaw.map((entry) => ({ institution: entry.source, mask: entry.accountMask, at: entry.runAt })),
+  ];
+  const foldedCatalog = foldBlankMasks(catalog);
+  let cursor = 0;
+  const nextMask = (mask: string | null) => foldedCatalog[cursor++]?.mask ?? mask;
+  const cashRows = cash.rows.map((row) => ({ ...row, accountMask: nextMask(row.accountMask), accountName: institutionLabel(row.source) }));
+  const investmentRows = investments.rows.map((row) => ({ ...row, accountMask: nextMask(row.accountMask), accountName: institutionLabel(row.source) }));
+  const syncLog = syncRaw.map((entry) => ({
+    ...entry,
+    source: institutionLabel(entry.source),
+    accountMask: nextMask(entry.accountMask),
+  }));
   return {
-    cash: cash.rows.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
-    investments: investments.rows.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
-    syncLog: parseSyncLog(workbook.syncLog),
+    cash: cashRows.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
+    investments: investmentRows.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
+    syncLog,
     loadedAt: new Date().toISOString(),
     mode,
     duplicatesDropped: cash.dropped + investments.dropped,

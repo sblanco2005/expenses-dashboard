@@ -100,6 +100,10 @@ h2 { font-size: 22px; }
 .setup p { color: var(--muted); }
 .holdings p { margin: 8px 0 0; color: var(--muted); }
 .holdings span { color: var(--gold); }
+.fresh details { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.fresh summary { cursor: pointer; color: var(--gold); }
+.reviewTools, .reviewActions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.reviewTools { margin: 0 0 12px; }
 footer { margin-top: 8px; font-size: 13px; line-height: 1.5; }
 @media (max-width: 980px) {
   .hero, .grid.two { grid-template-columns: 1fr 1fr; }
