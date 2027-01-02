@@ -29,11 +29,12 @@ import {
   summarize,
   type SourceFilter,
 } from "../lib/finance/ledger";
-import { browserReviewedStore, browserScenarioStore, fetchGoogleEmail, loadSampleLedger, markReviewed, sheetsSource, unmarkReviewed } from "../lib/data";
-import type { ScenarioBook } from "../lib/data/scenarios";
-import { PlannerPanel } from "./planner";
+import { asPlannerScenario, blankWorkingScenario, browserReviewedStore, browserScenarioStore, cachedLedger, fetchGoogleEmail, loadSampleLedger, loadScaleLedger, markReviewed, rememberLedger, restoreLedger, sheetsSource, unmarkReviewed, type WorkingScenario } from "../lib/data";
 import { PanelBoundary } from "./error-boundary";
-import { buildPlanner, filteredMonthlySpend } from "../lib/finance/planner";
+import { applyScenarioRows, buildPlanner, filteredMonthlySpend, type ScenarioRule } from "../lib/finance/planner";
+import { merchantKey } from "../lib/finance/classify";
+import { defaultBoardLocation, readBoardLocation, writeBoardSearch, type BoardLocation, type BoardView } from "../lib/ui/board-location";
+import { PreferredsPanel } from "./preferreds";
 import { latestHoldingsByInstitution } from "../lib/finance/parse";
 import { institutionLabel } from "../lib/finance/sources";
 import { needsReview } from "../lib/finance/classify";
@@ -62,7 +63,7 @@ const PRESETS: { id: RangePreset; label: string }[] = [
   { id: "all", label: "All time" },
 ];
 
-type View = "overview" | "planner" | "spend" | "cash" | "invest" | "activity";
+type View = "overview" | "spend" | "cash" | "invest" | "activity";
 
 export default function Dashboard() {
   const today = todayEt();
@@ -81,11 +82,17 @@ export default function Dashboard() {
   const [merchant, setMerchant] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "spend" | "income" | "transfer" | "refund" | "review">("all");
+  const [returnView, setReturnView] = useState<BoardView | null>(null);
+  const historyReady = useRef(false);
   const [reviewedIds, setReviewedIds] = useState<string[]>([]);
   const [showReviewed, setShowReviewed] = useState(false);
   const reviewedStore = useRef(browserReviewedStore());
   const scenarioStore = useRef(browserScenarioStore());
-  const [scenarioBook, setScenarioBook] = useState<ScenarioBook | null>(null);
+  const [scenario, setScenario] = useState<WorkingScenario>(blankWorkingScenario());
+  const [scenarioOn, setScenarioOn] = useState(false);
+  const [assumptionsOpen, setAssumptionsOpen] = useState(false);
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  const [overrideDrafts, setOverrideDrafts] = useState<Record<string, string>>({});
   const [setupOpen, setSetupOpen] = useState(false);
   const [clientId, setClientId] = useState("");
   const [allowedEmail, setAllowedEmail] = useState("");
@@ -102,15 +109,25 @@ export default function Dashboard() {
   const priorRows = useMemo(() => filterCash(classified, prior, source), [classified, prior, source]);
   const incomeRows = useMemo(() => incomeBaseline(classified, range), [classified, range]);
   const priorIncome = useMemo(() => incomeBaseline(classified, prior), [classified, prior]);
-  const totals = useMemo(() => summarize(periodRows, incomeRows, reviewedIds), [periodRows, incomeRows, reviewedIds]);
+  const plannerScenario = useMemo(() => asPlannerScenario({ ...scenario, enabled: scenarioOn }), [scenario, scenarioOn]);
+  const scenarioApplied = scenarioOn && scenario.rules.length > 0;
+  const scenarioRows = useMemo(
+    () => (scenarioApplied ? applyScenarioRows(periodRows, plannerScenario, range) : periodRows),
+    [scenarioApplied, periodRows, plannerScenario, range],
+  );
+  const actualCategories = useMemo(() => categoryBreakdown(periodRows), [periodRows]);
+  const actualMerchants = useMemo(() => merchantBreakdown(periodRows, category), [periodRows, category]);
+  const totals = useMemo(() => summarize(scenarioRows, incomeRows, reviewedIds), [scenarioRows, incomeRows, reviewedIds]);
+  const actualTotals = useMemo(() => summarize(periodRows, incomeRows, reviewedIds), [periodRows, incomeRows, reviewedIds]);
   const priorTotals = useMemo(() => summarize(priorRows, priorIncome), [priorRows, priorIncome]);
-  const categories = useMemo(() => categoryBreakdown(periodRows), [periodRows]);
-  const merchants = useMemo(() => merchantBreakdown(periodRows, category), [periodRows, category]);
-  const trend = useMemo(() => monthlyTrend(periodRows, incomeRows), [periodRows, incomeRows]);
-  const days = useMemo(() => dailySpend(periodRows), [periodRows]);
-  const accounts = useMemo(() => accountSlices(periodRows, incomeRows), [periodRows, incomeRows]);
+  const categories = actualCategories;
+  const merchants = actualMerchants;
+  const boardRows = scenarioApplied ? scenarioRows : periodRows;
+  const trend = useMemo(() => monthlyTrend(boardRows, incomeRows), [boardRows, incomeRows]);
+  const days = useMemo(() => dailySpend(boardRows), [boardRows]);
+  const accounts = useMemo(() => accountSlices(boardRows, incomeRows), [boardRows, incomeRows]);
   const recurring = useMemo(() => detectRecurring(classified.filter((row) => source === "all" || row.source === source)), [classified, source]);
-  const alerts = useMemo(() => detectAlerts(periodRows, classified), [periodRows, classified]);
+  const alerts = useMemo(() => detectAlerts(boardRows, classified), [boardRows, classified]);
   const freshness = useMemo(() => (ledger ? sourceFreshness(ledger.syncLog, [...classified, ...ledger.investments], reviewedIds) : []), [ledger, classified, reviewedIds]);
   const investments = useMemo(() => (ledger ? investmentSummaries(ledger.investments, range, reviewedIds) : []), [ledger, range, reviewedIds]);
   const reviewRows = useMemo(() => {
@@ -124,20 +141,11 @@ export default function Dashboard() {
   }, [periodRows, ledger, range, reviewedIds, showReviewed]);
   const holdings = useMemo(() => (ledger ? latestHoldingsByInstitution(ledger.holdings) : []), [ledger]);
   const overviewPlan = useMemo(() => {
-    const scenario = scenarioBook?.scenarios.find((item) => item.id === scenarioBook.activeId) ?? scenarioBook?.scenarios[0] ?? {
-      id: "base",
-      name: "Base plan",
-      rules: [],
-      savingsRate: 0,
-      taxRate: 0.35,
-      pretax401k: 0.07,
-      roth401k: 0.03,
-    };
-    return buildPlanner(periodRows, incomeRows, range, today, scenario);
-  }, [periodRows, incomeRows, range, today, scenarioBook]);
+    return buildPlanner(periodRows, incomeRows, range, today, plannerScenario);
+  }, [periodRows, incomeRows, range, today, plannerScenario]);
   const filteredAverage = useMemo(
-    () => filteredMonthlySpend(periodRows, incomeRows, range, today, { category, merchant }),
-    [periodRows, incomeRows, range, today, category, merchant],
+    () => filteredMonthlySpend(scenarioRows, incomeRows, range, today, { category, merchant }),
+    [scenarioRows, incomeRows, range, today, category, merchant],
   );
   const visibleTx = useMemo(() => {
     let rows = periodRows;
@@ -148,15 +156,18 @@ export default function Dashboard() {
     return searchTransactions(rows, query);
   }, [periodRows, kind, category, merchant, query, reviewedIds, showReviewed]);
 
-  async function loadSample() {
+  async function loadSample(scale = false) {
     const id = ++requestId.current;
     setBusy(true);
     setError(null);
     try {
-      const next = await loadSampleLedger();
+      const next = scale ? await loadScaleLedger() : await loadSampleLedger();
       if (id !== requestId.current) return;
+      rememberLedger(next);
       setLedger(next);
-      setStatus("Sample preview · fictional numbers");
+      setStatus(scale
+        ? `Scale fixture · ${next.cash.length.toLocaleString()} cash rows · ${next.investments.length.toLocaleString()} investment rows`
+        : "Sample preview · fictional numbers");
     } catch (err) {
       if (id !== requestId.current) return;
       setError(err instanceof Error ? err.message : "Sample data failed to load.");
@@ -165,13 +176,30 @@ export default function Dashboard() {
     }
   }
 
-  async function loadLive(accessToken: string, accountEmail: string) {
+  async function loadLive(accessToken: string, accountEmail: string, force = false) {
     const id = ++requestId.current;
     setBusy(true);
     setError(null);
     try {
+      const memoryHit = force ? null : cachedLedger();
+      if (memoryHit?.mode === "live" && id === requestId.current) {
+        setLedger(memoryHit);
+        setEmail(accountEmail);
+        setToken(accessToken);
+        setStatus(`Live sheet · ${memoryHit.cash.length.toLocaleString()} cash rows · ${memoryHit.investments.length.toLocaleString()} investment rows`);
+        setBusy(false);
+        return;
+      }
+      const restored = force ? null : await restoreLedger();
+      if (restored?.mode === "live" && id === requestId.current) {
+        setLedger(restored);
+        setEmail(accountEmail);
+        setToken(accessToken);
+        setStatus(`Live sheet · ${restored.cash.length.toLocaleString()} cash rows · ${restored.investments.length.toLocaleString()} investment rows · refreshing`);
+      }
       const next = await sheetsSource(accessToken).load();
       if (id !== requestId.current) return;
+      rememberLedger(next);
       setLedger(next);
       setEmail(accountEmail);
       setToken(accessToken);
@@ -184,15 +212,79 @@ export default function Dashboard() {
     }
   }
 
+  function snapshot(patch: Partial<BoardLocation> = {}): BoardLocation {
+    return {
+      view,
+      preset,
+      from: customFrom,
+      to: customTo,
+      source,
+      category,
+      merchant,
+      query,
+      kind,
+      returnView,
+      ...patch,
+    };
+  }
+
+  function applyLocation(next: BoardLocation) {
+    setView(next.view);
+    setPreset(next.preset);
+    setCustomFrom(next.from);
+    setCustomTo(next.to);
+    setSource(next.source);
+    setCategory(next.category);
+    setMerchant(next.merchant);
+    setQuery(next.query);
+    setKind(next.kind);
+    setReturnView(next.returnView);
+  }
+
+  function navigate(patch: Partial<BoardLocation>, mode: "push" | "replace" = "push") {
+    const next = snapshot(patch);
+    applyLocation(next);
+    const search = writeBoardSearch(next, window.location.search);
+    const url = `${window.location.pathname}${search}`;
+    try {
+      if (mode === "replace") window.history.replaceState(next, "", url);
+      else window.history.pushState(next, "", url);
+    } catch {
+      // Safari rejects history writes after about 100 calls in 10 seconds. The view still updates.
+    }
+  }
+
+  useEffect(() => {
+    const fallback = defaultBoardLocation(defaultPreset(today), today);
+    applyLocation(readBoardLocation(window.location.search, fallback));
+    historyReady.current = true;
+    const onPop = () => applyLocation(readBoardLocation(window.location.search, fallback));
+    window.addEventListener("popstate", onPop);
+    const originalReplace = window.history.replaceState.bind(window.history);
+    window.history.replaceState = ((...args: Parameters<History["replaceState"]>) => {
+      try { return originalReplace(...args); } catch { return undefined; }
+    }) as History["replaceState"];
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.history.replaceState = originalReplace;
+    };
+  }, [today]);
+
   useEffect(() => {
     reviewedStore.current = browserReviewedStore();
     setReviewedIds(reviewedStore.current.read());
     scenarioStore.current = browserScenarioStore();
-    setScenarioBook(scenarioStore.current.read());
+    const saved = scenarioStore.current.read();
+    setScenario(saved);
+    setScenarioOn(saved.enabled && saved.rules.length > 0);
     setClientId(readClientId());
     setAllowedEmail(readAllowedEmail());
     const params = new URLSearchParams(window.location.search);
     const stored = readStoredToken();
+    if (params.get("fixture") === "scale") {
+      void loadSample(true);
+      return;
+    }
     if (params.get("sample") === "1" || !stored) {
       void loadSample();
       return;
@@ -232,9 +324,28 @@ export default function Dashboard() {
     void loadSample();
   }
 
-  const spendDelta = priorTotals.spent === 0 ? null : ((totals.spent - priorTotals.spent) / Math.abs(priorTotals.spent)) * 100;
+  const spendDelta = priorTotals.spent === 0 ? null : ((actualTotals.spent - priorTotals.spent) / Math.abs(priorTotals.spent)) * 100;
   const catMax = categories.reduce((max, row) => Math.max(max, row.amount), 1);
   const merchMax = merchants.reduce((max, row) => Math.max(max, row.amount), 1);
+  function persistScenario(next: WorkingScenario) {
+    scenarioStore.current.write(next);
+    setScenario(next);
+    setScenarioOn(next.enabled && next.rules.length > 0);
+  }
+
+  function setRule(rule: ScenarioRule) {
+    const rules = [...scenario.rules.filter((item) => !(item.kind === rule.kind && item.key === rule.key)), rule];
+    persistScenario({ ...scenario, rules, enabled: true });
+  }
+
+  function clearRule(kind: ScenarioRule["kind"], key: string) {
+    const rules = scenario.rules.filter((item) => !(item.kind === kind && item.key === key));
+    persistScenario({ ...scenario, rules, enabled: rules.length > 0 && scenarioOn });
+  }
+
+  function ruleFor(kind: ScenarioRule["kind"], key: string) {
+    return scenario.rules.find((item) => item.kind === kind && item.key === key);
+  }
   const heatMaxSafe = days.reduce((max, day) => Math.max(max, day.expenses), 1);
   const trendMaxSafe = trend.reduce((max, point) => Math.max(max, point.expenses, point.income), 1);
 
@@ -248,7 +359,7 @@ export default function Dashboard() {
         <div className="topActions">
           {ledger?.mode === "sample" && <span className="pill sample">Sample data</span>}
           {ledger?.mode === "live" && <span className="pill live">Live sheet</span>}
-          <button className="ghost" onClick={() => (token ? void loadLive(token, email ?? "") : void loadSample())} disabled={busy}>
+          <button className="ghost" onClick={() => (token ? void loadLive(token, email ?? "", true) : void loadSample(new URLSearchParams(window.location.search).get("fixture") === "scale"))} disabled={busy}>
             {busy ? "Refreshing…" : "Refresh"}
           </button>
           {token ? (
@@ -276,20 +387,19 @@ export default function Dashboard() {
       <nav className="views">
         {([
           ["overview", "Overview"],
-          ["planner", "Planner"],
           ["spend", "Spending"],
           ["cash", "Cash flow"],
           ["invest", "Investments"],
           ["activity", "Activity"],
         ] as [View, string][]).map(([id, label]) => (
-          <button key={id} className={view === id ? "active" : ""} onClick={() => setView(id)}>{label}</button>
+          <button key={id} className={view === id ? "active" : ""} onClick={() => navigate({ view: id })}>{label}</button>
         ))}
       </nav>
 
       <section className="filters">
         <div className="chips">
           {PRESETS.map((item) => (
-            <button key={item.id} className={preset === item.id ? "active" : ""} onClick={() => { setPreset(item.id); setCustomOpen(false); setCategory(null); setMerchant(null); }}>
+            <button key={item.id} className={preset === item.id ? "active" : ""} onClick={() => { setCustomOpen(false); navigate({ preset: item.id, category: null, merchant: null, query: "" }); }}>
               {item.id === "last-year" ? String(Number(today.slice(0, 4)) - 1) : item.label}
             </button>
           ))}
@@ -297,7 +407,7 @@ export default function Dashboard() {
         </div>
         <div className="chips">
           {(["all", "chase", "wells-fargo", "gemini", "apple-card"] as SourceFilter[]).map((id) => (
-            <button key={id} className={source === id ? "active" : ""} onClick={() => { setSource(id); setCategory(null); setMerchant(null); }}>
+            <button key={id} className={source === id ? "active" : ""} onClick={() => navigate({ source: id, category: null, merchant: null, query: "" })}>
               {id === "all" ? "All cards & bank" : id === "wells-fargo" ? "Wells Fargo" : id === "apple-card" ? "Apple Card" : id[0].toUpperCase() + id.slice(1)}
             </button>
           ))}
@@ -308,7 +418,7 @@ export default function Dashboard() {
         <form className="custom" onSubmit={(event) => {
           event.preventDefault();
           if (!validCustomRange(customFrom, customTo, today)) return;
-          setPreset("custom");
+          navigate({ preset: "custom", from: customFrom, to: customTo });
         }}>
           <label>From<input type="date" value={customFrom} max={customTo} onChange={(event) => setCustomFrom(event.target.value)} /></label>
           <label>To<input type="date" value={customTo} min={customFrom} max={today} onChange={(event) => setCustomTo(event.target.value)} /></label>
@@ -318,58 +428,133 @@ export default function Dashboard() {
 
       <p className="rangeLabel">{range.label} · {formatRangeLabel(range.start, range.end)}</p>
 
-      {view === "planner" && scenarioBook && (
-        <PanelBoundary title="Planner">
-        <PlannerPanel
-          spendRows={periodRows}
-          incomeRows={incomeRows}
-          range={range}
-          today={today}
-          book={scenarioBook}
-          onChange={(book) => { scenarioStore.current.write(book); setScenarioBook(book); }}
-        />
-        </PanelBoundary>
+      {(category || merchant || query || kind !== "all" || (returnView && returnView !== view)) && (
+        <div className="reviewTools drillBar">
+          <button className="primary" onClick={() => {
+            if (returnView && returnView !== view) navigate({ view: returnView, merchant: null, query: merchant && query === merchant ? "" : query, returnView: null });
+            else navigate({ view: "overview", category: null, merchant: null, query: "", kind: "all", returnView: null });
+          }}>
+            {returnView && returnView !== view ? `← Back to ${returnView === "spend" ? "Spending" : returnView === "cash" ? "Cash flow" : returnView === "invest" ? "Investments" : returnView === "activity" ? "Activity" : "Overview"}` : "← Back to Overview"}
+          </button>
+          {category && <button className="ghost" onClick={() => navigate({ category: null, merchant: null, query: query === prettyCategory(category) ? "" : query })}>Category: {prettyCategory(category)} ×</button>}
+          {merchant && <button className="ghost" onClick={() => navigate({ merchant: null, query: query === merchant ? "" : query })}>Merchant: {merchant} ×</button>}
+          {query && query !== merchant && <button className="ghost" onClick={() => navigate({ query: "" })}>Search: {query} ×</button>}
+        </div>
       )}
 
-      <section className="hero">
+      {scenario.rules.length > 0 && (
+        <div className="reviewTools scenarioBanner">
+          <button className={scenarioOn ? "primary" : "ghost"} onClick={() => {
+            const enabled = !scenarioOn;
+            persistScenario({ ...scenario, enabled });
+          }}>
+            Scenario {scenarioOn ? "on" : "off"}
+          </button>
+          {scenarioOn && <button className="ghost" onClick={() => persistScenario({ ...scenario, enabled: false })}>Turn off scenario</button>}
+          <button className="ghost" onClick={() => persistScenario({ ...blankWorkingScenario(), taxRate: scenario.taxRate, pretax401k: scenario.pretax401k, roth401k: scenario.roth401k, savingsRate: scenario.savingsRate })}>Reset to actuals</button>
+        </div>
+      )}
+
+      {view === "overview" && <section className="hero">
         <article className="heroMain">
           <span>SPENT THIS PERIOD</span>
           <strong>{money.format(totals.spent)}</strong>
           <small>
-            {spendDelta === null ? "No prior-period spend to compare" : `${spendDelta >= 0 ? "+" : ""}${spendDelta.toFixed(1)}% vs ${prior.label.toLowerCase()} (${money.format(priorTotals.spent)})`}
+            {spendDelta === null ? "No prior-period spend to compare" : `${spendDelta >= 0 ? "+" : ""}${spendDelta.toFixed(1)}% vs ${prior.label.toLowerCase()} (${money.format(priorTotals.spent)})${scenarioApplied ? " · actual spend" : ""}`}
           </small>
+          {scenarioApplied && <em>Scenario applied · actual {money.format(actualTotals.spent)}</em>}
           {totals.estimatedSpend > 0 && <em>Includes {money.format(totals.estimatedSpend)} estimated Target card payments</em>}
         </article>
         <Metric label="Income" value={money.format(totals.income)} detail="Wells Fargo deposits categorized as income" />
-        <Metric label="Net cash flow" value={money.format(totals.net)} detail={totals.net >= 0 ? "Income covered spending" : "Spending exceeded income"} tone={totals.net >= 0 ? "good" : "bad"} />
-        <Metric label="Savings rate" value={totals.savingsRate === null ? "—" : `${(totals.savingsRate * 100).toFixed(1)}%`} detail="Net cash flow divided by income" />
+        <Metric label="Net cash flow" value={money.format(totals.net)} detail={scenarioApplied ? `Scenario applied · actual ${money.format(actualTotals.net)}` : (totals.net >= 0 ? "Income covered spending" : "Spending exceeded income")} tone={totals.net >= 0 ? "good" : "bad"} />
+        <Metric label="Savings rate" value={totals.savingsRate === null ? "—" : `${(totals.savingsRate * 100).toFixed(1)}%`} detail={scenarioApplied ? `Scenario applied · actual ${actualTotals.savingsRate === null ? "—" : `${(actualTotals.savingsRate * 100).toFixed(1)}%`}` : "Net cash flow divided by income"} />
         <Metric label="Refunds netted" value={money.format(totals.refunds)} detail="Credits reduce spending" />
-      </section>
+      </section>}
 
-      {overviewPlan && (
+      {view === "overview" && overviewPlan && (
         <PanelBoundary title="Monthly averages">
         <section className="panel averagesRow" aria-label="Monthly averages">
           <header>
             <h2>Monthly averages</h2>
             <div className="reviewActions">
-              {(category || merchant) && <button className="text" onClick={() => { setCategory(null); setMerchant(null); }}>Clear filter</button>}
-              <button className="text" onClick={() => setView("planner")}>Open Planner →</button>
+              {(category || merchant) && <button className="text" onClick={() => navigate({ category: null, merchant: null, query: "" })}>Clear filter</button>}
             </div>
           </header>
           <div className="averagesGrid">
-            <div><span>Avg monthly spend</span><strong>{money.format(overviewPlan.actual.spend)}</strong></div>
+            <div><span>Avg monthly spend</span><strong>{money.format(scenarioApplied ? overviewPlan.adjusted.spend : overviewPlan.actual.spend)}</strong></div>
             <div><span>Avg monthly income</span><strong>{money.format(overviewPlan.actual.income)}</strong></div>
-            <div><span>Avg monthly gap</span><strong>{money.format(overviewPlan.actual.gap)}</strong></div>
+            <div><span>Avg monthly gap</span><strong>{money.format(scenarioApplied ? overviewPlan.adjusted.gap : overviewPlan.actual.gap)}</strong></div>
             {filteredAverage && <div><span>{filteredAverage.label} avg / month</span><strong>{money.format(filteredAverage.spend)}</strong></div>}
-            {scenarioBook && scenarioBook.scenarios.some((item) => (item.rules ?? []).length > 0 || item.savingsRate > 0) && (
+            {scenarioApplied && (
               <>
                 <div><span>Adjusted avg spend</span><strong>{money.format(overviewPlan.adjusted.spend)}</strong></div>
                 <div><span>Required monthly take-home</span><strong>{money.format(overviewPlan.takeHome)}</strong></div>
               </>
             )}
           </div>
-          <small>{overviewPlan.actual.months} complete month{overviewPlan.actual.months === 1 ? "" : "s"}{overviewPlan.partialMonths.length ? ` · partial months left out: ${overviewPlan.partialMonths.join(", ")}` : ""}{filteredAverage ? ` · filter ${filteredAverage.label}` : ""}</small>
+          <small>{overviewPlan.actual.months} complete month{overviewPlan.actual.months === 1 ? "" : "s"}{overviewPlan.partialMonths.length ? ` · partial months left out: ${overviewPlan.partialMonths.join(", ")}` : ""}{filteredAverage ? ` · filter ${filteredAverage.label}` : ""}{scenarioApplied ? ` · Scenario applied · actual ${money.format(overviewPlan.actual.spend)}/mo` : ""}</small>
         </section>
+        </PanelBoundary>
+      )}
+
+      {view === "overview" && overviewPlan && (
+        <PanelBoundary title="Scenario">
+        <section className="panel planner" aria-label="Scenario">
+          <header>
+            <h2>Scenario</h2>
+            <small>One working scenario. Exclusions and overrides stay on this device.</small>
+          </header>
+          {scenario.rules.length > 0 && (
+            <div className="chips scenarioChips">
+              {scenario.rules.map((rule) => (
+                <button key={`${rule.kind}-${rule.key}`} className="ghost" onClick={() => clearRule(rule.kind, rule.key)}>
+                  {rule.mode === "exclude" ? `${rule.label} excluded` : `${rule.label} → ${money.format(rule.amount)}`} ×
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="trend plannerTrend">
+            {(scenarioApplied ? overviewPlan.adjustedMonths : overviewPlan.months).map((point) => {
+              const max = Math.max(1, ...overviewPlan.months.map((item) => Math.max(item.expenses, item.income)), ...overviewPlan.adjustedMonths.map((item) => item.expenses));
+              return (
+                <div key={point.month} className="trendCol">
+                  <div className="trendBars">
+                    <i className="spend" style={{ height: `${point.expenses / max * 100}%` }} />
+                    <i className="income" style={{ height: `${point.income / max * 100}%` }} />
+                  </div>
+                  <span>{point.month.slice(2)}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="grid two">
+            <article className="stack">
+              <label>Target savings rate {(scenario.savingsRate * 100).toFixed(0)}%
+                <input aria-label="Target savings rate" type="range" min={0} max={50} step={1} value={Math.round(scenario.savingsRate * 100)} onChange={(event) => persistScenario({ ...scenario, savingsRate: Number(event.target.value) / 100 })} />
+              </label>
+              <article className="metric"><span>REQUIRED MONTHLY TAKE-HOME</span><strong>{money.format(overviewPlan.takeHome)}</strong><small>{scenario.savingsRate === 0 ? "Break-even on adjusted spending" : `To save ${(scenario.savingsRate * 100).toFixed(0)}%`}</small></article>
+              <article className="metric"><span>REQUIRED ANNUAL GROSS</span><strong>{overviewPlan.gross === null ? "—" : money.format(overviewPlan.gross)}</strong><small>Assumption, not a tax filing</small></article>
+              <article className="metric"><span>IMPLIED CURRENT GROSS</span><strong>{overviewPlan.impliedGross === null ? "—" : money.format(overviewPlan.impliedGross)}</strong><small>From average net deposits, same assumptions</small></article>
+            </article>
+            <article className="stack">
+              <button className="ghost" onClick={() => setAssumptionsOpen((open) => !open)}>{assumptionsOpen ? "Hide assumptions" : "Assumptions"}</button>
+              {assumptionsOpen && (
+                <>
+                  <label>Effective tax rate<input aria-label="Effective tax rate" type="number" min={0} max={80} step={0.5} value={Number((scenario.taxRate * 100).toFixed(1))} onChange={(event) => persistScenario({ ...scenario, taxRate: Number(event.target.value) / 100 })} /></label>
+                  <label>Pre-tax 401k %<input aria-label="Pre-tax 401k %" type="number" min={0} max={50} step={0.5} value={Number((scenario.pretax401k * 100).toFixed(1))} onChange={(event) => persistScenario({ ...scenario, pretax401k: Number(event.target.value) / 100 })} /></label>
+                  <label>Roth 401k %<input aria-label="Roth 401k %" type="number" min={0} max={50} step={0.5} value={Number((scenario.roth401k * 100).toFixed(1))} onChange={(event) => persistScenario({ ...scenario, roth401k: Number(event.target.value) / 100 })} /></label>
+                  <p className="reviewNote">Gross = (required monthly take-home × 12) / (1 − effective tax rate − pre-tax 401k % − Roth 401k %). Defaults are assumptions: tax 35%, pre-tax 401k 7%, Roth 3%.</p>
+                </>
+              )}
+            </article>
+          </div>
+        </section>
+        </PanelBoundary>
+      )}
+
+      {view === "overview" && overviewPlan && (
+        <PanelBoundary title="Income from preferreds">
+          <PreferredsPanel takeHome={overviewPlan.takeHome} />
         </PanelBoundary>
       )}
 
@@ -377,27 +562,63 @@ export default function Dashboard() {
         <PanelBoundary title="Categories and merchants">
         <section className="grid two">
           <article className="panel">
-            <header><h2>Categories</h2>{category && <button className="text" onClick={() => { setCategory(null); setMerchant(null); }}>Show all</button>}</header>
+            <header><h2>Categories</h2>{category && <button className="text" onClick={() => navigate({ category: null, merchant: null })}>Show all</button>}</header>
             <div className="bars">
-              {categories.map((row) => (
-                <button key={row.name} className={category === row.name ? "bar selected" : "bar"} onClick={() => { setCategory(category === row.name ? null : row.name); setMerchant(null); }}>
-                  <div><span>{prettyCategory(row.name)}</span><b>{money.format(row.amount)}</b></div>
-                  <i style={{ width: `${Math.max(4, row.amount / catMax * 100)}%` }} />
-                </button>
-              ))}
+              {categories.map((row) => {
+                const rule = ruleFor("category", row.name);
+                return (
+                  <div key={row.name} className={rule ? "barRow excluded" : "barRow"}>
+                    <button className={category === row.name ? "bar selected" : "bar"} onClick={() => navigate({ category: category === row.name ? null : row.name, merchant: null })}>
+                      <div><span>{prettyCategory(row.name)}</span><b>{money.format(row.amount)}</b></div>
+                      <i style={{ width: `${Math.max(4, row.amount / catMax * 100)}%` }} />
+                    </button>
+                    <ScenarioMenu
+                      id={`category:${row.name}`}
+                      open={menuKey === `category:${row.name}`}
+                      rule={rule}
+                      draft={overrideDrafts[`category:${row.name}`] ?? (rule?.mode === "override" ? String(rule.amount) : "")}
+                      onToggle={() => setMenuKey(menuKey === `category:${row.name}` ? null : `category:${row.name}`)}
+                      onDraft={(value) => setOverrideDrafts((current) => ({ ...current, [`category:${row.name}`]: value }))}
+                      onExclude={() => { setRule({ kind: "category", key: row.name, label: prettyCategory(row.name), mode: "exclude", amount: 0 }); setMenuKey(null); }}
+                      onOverride={(amount) => { setRule({ kind: "category", key: row.name, label: prettyCategory(row.name), mode: "override", amount }); setMenuKey(null); }}
+                      onClear={() => { clearRule("category", row.name); setMenuKey(null); }}
+                    />
+                  </div>
+                );
+              })}
               {!categories.length && <p className="empty">No posted spending in this range.</p>}
             </div>
           </article>
           <article className="panel">
-            <header><h2>{category ? `${prettyCategory(category)} merchants` : "Top merchants"}</h2>{merchant && <button className="text" onClick={() => setMerchant(null)}>Clear</button>}</header>
+            <header><h2>{category ? `${prettyCategory(category)} merchants` : "Top merchants"}</h2>{merchant && <button className="text" onClick={() => navigate({ merchant: null, query: query === merchant ? "" : query })}>Clear</button>}</header>
             <div className="bars">
-              {merchants.slice(0, 12).map((row) => (
-                <button key={row.name} className={merchant === row.name ? "bar selected" : "bar"} onClick={() => { setMerchant(merchant === row.name ? null : row.name); setView("activity"); }}>
-                  <div><span>{row.name}</span><b>{money.format(row.amount)}</b></div>
-                  <small>{row.count} transaction{row.count === 1 ? "" : "s"}</small>
-                  <i style={{ width: `${Math.max(4, row.amount / merchMax * 100)}%` }} />
-                </button>
-              ))}
+              {merchants.slice(0, 12).map((row) => {
+                const key = merchantKey(row.name);
+                const rule = ruleFor("merchant", key);
+                return (
+                  <div key={row.name} className={rule ? "barRow excluded" : "barRow"}>
+                    <button className={merchant === row.name ? "bar selected" : "bar"} onClick={() => {
+                      const nextMerchant = merchant === row.name ? null : row.name;
+                      navigate({ merchant: nextMerchant, view: "activity", query: nextMerchant ?? "", returnView: view });
+                    }}>
+                      <div><span>{row.name}</span><b>{money.format(row.amount)}</b></div>
+                      <small>{row.count} transaction{row.count === 1 ? "" : "s"}</small>
+                      <i style={{ width: `${Math.max(4, row.amount / merchMax * 100)}%` }} />
+                    </button>
+                    <ScenarioMenu
+                      id={`merchant:${key}`}
+                      open={menuKey === `merchant:${key}`}
+                      rule={rule}
+                      draft={overrideDrafts[`merchant:${key}`] ?? (rule?.mode === "override" ? String(rule.amount) : "")}
+                      onToggle={() => setMenuKey(menuKey === `merchant:${key}` ? null : `merchant:${key}`)}
+                      onDraft={(value) => setOverrideDrafts((current) => ({ ...current, [`merchant:${key}`]: value }))}
+                      onExclude={() => { setRule({ kind: "merchant", key, label: row.name, mode: "exclude", amount: 0 }); setMenuKey(null); }}
+                      onOverride={(amount) => { setRule({ kind: "merchant", key, label: row.name, mode: "override", amount }); setMenuKey(null); }}
+                      onClear={() => { clearRule("merchant", key); setMenuKey(null); }}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </article>
         </section>
@@ -517,10 +738,17 @@ export default function Dashboard() {
             <small>{kind === "review" ? `${qty.format(reviewRows.length)} flagged` : `${qty.format(visibleTx.length)} match${visibleTx.length === 1 ? "" : "es"} · spend ${money.format(visibleTx.reduce((sum, row) => sum + row.spendAmount, 0))} · income ${money.format(visibleTx.reduce((sum, row) => sum + row.incomeAmount, 0))}`}</small>
           </header>
           <div className="tableTools">
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search merchant, category, account…" />
+            <input value={query} onChange={(event) => {
+              const nextQuery = event.target.value;
+              navigate({
+                query: nextQuery,
+                merchant: merchant && nextQuery !== merchant ? null : merchant,
+                category: !merchant && category && nextQuery !== prettyCategory(category) ? null : category,
+              }, "replace");
+            }} placeholder="Search merchant, category, account…" />
             <div className="chips">
               {(["all", "spend", "income", "transfer", "refund", "review"] as const).map((id) => (
-                <button key={id} className={kind === id ? "active" : ""} onClick={() => setKind(id)}>{id === "review" ? "needs review" : id}</button>
+                <button key={id} className={kind === id ? "active" : ""} onClick={() => navigate({ kind: id })}>{id === "review" ? "needs review" : id}</button>
               ))}
             </div>
           </div>
@@ -554,7 +782,7 @@ export default function Dashboard() {
         </PanelBoundary>
       )}
 
-      <PanelBoundary title="Source freshness">
+      {view === "overview" && <PanelBoundary title="Source freshness">
       <section className="panel">
         <header><h2>Source freshness</h2><small>Latest Sync log run for each account</small></header>
         <div className="freshGrid">
@@ -575,11 +803,47 @@ export default function Dashboard() {
         {totals.reviewCount > 0 && <p className="reviewNote">{totals.reviewCount} cash row{totals.reviewCount === 1 ? "" : "s"} in this range {totals.reviewCount === 1 ? "is" : "are"} marked needs_review.</p>}
         {ledger && ledger.duplicatesDropped > 0 && <p className="reviewNote">{ledger.duplicatesDropped} duplicate provider ID{ledger.duplicatesDropped === 1 ? "" : "s"} {ledger.duplicatesDropped === 1 ? "was" : "were"} ignored.</p>}
       </section>
-      </PanelBoundary>
+      </PanelBoundary>}
 
-      <footer>
+      {view === "overview" && <footer>
         Transfers, card payments, and internal moves are excluded from spending and income. Refunds net against spending. Target card payments are estimated because those purchases are not imported as card rows.
-      </footer>
+      </footer>}
+    </div>
+  );
+}
+
+function ScenarioMenu({
+  id,
+  open,
+  rule,
+  draft,
+  onToggle,
+  onDraft,
+  onExclude,
+  onOverride,
+  onClear,
+}: {
+  id: string;
+  open: boolean;
+  rule?: ScenarioRule;
+  draft: string;
+  onToggle: () => void;
+  onDraft: (value: string) => void;
+  onExclude: () => void;
+  onOverride: (amount: number) => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="scenarioMenuWrap">
+      <button className="ghost chipMenu" aria-label={`${id} scenario actions`} onClick={onToggle}>⋯</button>
+      {rule && <button className="text" onClick={onClear}>Include</button>}
+      {open && (
+        <div className="scenarioMenu">
+          <button className="text" onClick={rule?.mode === "exclude" ? onClear : onExclude}>{rule?.mode === "exclude" ? "Include" : "Exclude"}</button>
+          <input aria-label={`${id} annual override`} value={draft} onChange={(event) => onDraft(event.target.value)} placeholder="Annual override" inputMode="decimal" />
+          <button className="text" onClick={() => { const amount = Number(draft); if (Number.isFinite(amount)) onOverride(amount); }}>Set</button>
+        </div>
+      )}
     </div>
   );
 }

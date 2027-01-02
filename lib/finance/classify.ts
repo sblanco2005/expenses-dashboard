@@ -92,6 +92,6 @@ export function classifyAll(rows: CashTransaction[]): ClassifiedCash[] {
   return rows.map(classifyCash);
 }
 
-export function needsReview(status: string): boolean {
-  return /needs_review/i.test(status);
+export function needsReview(status: string | null | undefined): boolean {
+  return /needs_review/i.test(String(status ?? ""));
 }

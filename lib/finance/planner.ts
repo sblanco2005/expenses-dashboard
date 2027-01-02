@@ -1,4 +1,4 @@
-import { endOfMonth, monthKey, type DateRange } from "./dates";
+import { daysBetween, endOfMonth, monthKey, type DateRange } from "./dates";
 import { merchantKey, prettyCategory, type ClassifiedCash } from "./classify";
 import { monthlyTrend, type MonthPoint } from "./ledger";
 
@@ -7,7 +7,7 @@ export type ScenarioRule = {
   key: string;
   label: string;
   mode: "exclude" | "override";
-  /** Expected amount for the selected period when mode is override. */
+  /** Expected annual amount when mode is override. Pro-rated to the selected period. */
   amount: number;
 };
 
@@ -19,6 +19,8 @@ export type Scenario = {
   taxRate: number;
   pretax401k: number;
   roth401k: number;
+  /** The original plan. It can be reset, and it cannot be deleted. */
+  base?: boolean;
 };
 
 export type PlannerAssumptions = Pick<Scenario, "savingsRate" | "taxRate" | "pretax401k" | "roth401k">;
@@ -72,36 +74,71 @@ export function averageMonths(points: MonthPoint[]): { spend: number; income: nu
   return { spend, income, gap: income - spend, months };
 }
 
-function ruleMatches(row: ClassifiedCash, rule: ScenarioRule): boolean {
+function ruleMatches(row: ClassifiedCash, rule: ScenarioRule | null | undefined): boolean {
+  if (!rule || (rule.kind !== "category" && rule.kind !== "merchant")) return false;
   if (rule.kind === "category") return row.category === rule.key;
   return merchantKey(row.merchant) === rule.key;
 }
 
-export function adjustedSpendRows(rows: ClassifiedCash[], rules: ScenarioRule[]): { rows: ClassifiedCash[]; removed: number; added: number } {
+export function scenarioHasAdjustments(scenario: Scenario | null | undefined): boolean {
+  return Boolean(scenario?.rules?.length);
+}
+
+export function prorateAnnual(annual: number, range: DateRange): number {
+  const days = daysBetween(range.start, range.end) + 1;
+  return annual * (days / 365);
+}
+
+export function adjustedSpendRows(rows: ClassifiedCash[], rules: ScenarioRule[], range?: DateRange): { rows: ClassifiedCash[]; removed: number; added: number } {
   let next = rows.filter((row) => row.kind === "spend" || row.kind === "refund");
   let removed = 0;
   let added = 0;
-  for (const rule of rules) {
+  for (const rule of rules ?? []) {
+    if (!rule || (rule.kind !== "category" && rule.kind !== "merchant") || !rule.key) continue;
     const matched = next.filter((row) => ruleMatches(row, rule));
     const matchedSpend = matched.reduce((sum, row) => sum + row.spendAmount, 0);
     next = next.filter((row) => !ruleMatches(row, rule));
     removed += matchedSpend;
     if (rule.mode === "override") {
-      added += rule.amount;
-      next = [...next, {
-        ...matched[0] ?? rows[0],
-        id: `override-${rule.kind}-${rule.key}`,
-        merchant: rule.label,
-        category: rule.kind === "category" ? rule.key : (matched[0]?.category ?? "OTHER"),
-        kind: "spend",
-        spendAmount: rule.amount,
-        incomeAmount: 0,
-        amount: rule.amount,
-        date: matched[0]?.date ?? rows[0]?.date ?? "1970-01-01",
-      }];
+      const periodAmount = range ? prorateAnnual(rule.amount, range) : rule.amount;
+      added += periodAmount;
+      const months = range ? monthsInRange(range) : [matched[0]?.date?.slice(0, 7) ?? "1970-01"];
+      const share = periodAmount / Math.max(1, months.length);
+      for (const month of months) {
+        next = [...next, {
+          ...(matched[0] ?? rows[0]),
+          id: `override-${rule.kind}-${rule.key}-${month}`,
+          merchant: rule.label,
+          category: rule.kind === "category" ? rule.key : (matched[0]?.category ?? "OTHER"),
+          kind: "spend",
+          spendAmount: share,
+          incomeAmount: 0,
+          amount: share,
+          date: `${month}-15`,
+        }];
+      }
     }
   }
   return { rows: next, removed, added };
+}
+
+function monthsInRange(range: DateRange): string[] {
+  const months: string[] = [];
+  let cursor = range.start.slice(0, 7);
+  const end = range.end.slice(0, 7);
+  while (cursor <= end) {
+    months.push(cursor);
+    const [year, month] = cursor.split("-").map(Number);
+    cursor = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`;
+  }
+  return months;
+}
+
+export function applyScenarioRows(rows: ClassifiedCash[], scenario: Scenario | null | undefined, range: DateRange): ClassifiedCash[] {
+  if (!scenarioHasAdjustments(scenario)) return rows;
+  const adjusted = adjustedSpendRows(rows, scenario?.rules ?? [], range).rows;
+  const passthrough = rows.filter((row) => row.kind !== "spend" && row.kind !== "refund");
+  return [...adjusted, ...passthrough];
 }
 
 export function requiredTakeHome(adjustedMonthlySpend: number, savingsRate: number): number {
@@ -127,23 +164,37 @@ export function buildPlanner(
   scenario: Scenario,
 ) {
   const actualPoints = monthlyTrend(spendRows, incomeRows);
-  const adjusted = adjustedSpendRows(spendRows, scenario.rules ?? []);
+  const adjusted = adjustedSpendRows(spendRows, scenario.rules ?? [], range);
   const adjustedPoints = monthlyTrend(adjusted.rows, incomeRows);
   const actualComplete = completeMonths(actualPoints, range, today);
   const adjustedComplete = completeMonths(adjustedPoints, range, today);
   const actual = averageMonths(actualComplete.included);
   const adjustedAvg = averageMonths(adjustedComplete.included);
+  const adjustedGap = adjustedAvg.income - adjustedAvg.spend;
   const takeHome = requiredTakeHome(adjustedAvg.spend, scenario.savingsRate);
   return {
     months: actualPoints,
+    adjustedMonths: adjustedPoints,
     partialMonths: actualComplete.partial.map((point) => point.month),
     actual,
-    adjusted: adjustedAvg,
+    adjusted: { ...adjustedAvg, gap: adjustedGap },
     removed: adjusted.removed,
     added: adjusted.added,
     takeHome,
     gross: requiredGross(takeHome, scenario),
     impliedGross: impliedGross(actual.income, scenario),
+  };
+}
+
+export function filterPickerOptions(
+  options: { merchants: { key: string; label: string; amount: number }[]; categories: { key: string; label: string; amount: number }[] },
+  query: string,
+  limits = { merchants: 12, categories: 8 },
+) {
+  const needle = query.trim().toLowerCase();
+  return {
+    merchants: options.merchants.filter((item) => !needle || item.label.toLowerCase().includes(needle)).slice(0, limits.merchants),
+    categories: options.categories.filter((item) => !needle || item.label.toLowerCase().includes(needle)).slice(0, limits.categories),
   };
 }
 
@@ -166,8 +217,8 @@ export function pickerOptions(rows: ClassifiedCash[]): { merchants: { key: strin
   };
 }
 
-export function blankScenario(name = "Base plan"): Scenario {
-  return { id: `scenario-${Date.now()}`, name, rules: [], ...DEFAULT_ASSUMPTIONS };
+export function blankScenario(name = "Base plan", base = name === "Base plan"): Scenario {
+  return { id: base ? "base" : `scenario-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, rules: [], base, ...DEFAULT_ASSUMPTIONS };
 }
 
 export { monthKey };

@@ -7,6 +7,8 @@ import {
   buildPlanner,
   filteredMonthlySpend,
   completeMonths,
+  filterPickerOptions,
+  pickerOptions,
   requiredGross,
   requiredTakeHome,
 } from "../lib/finance/planner.ts";
@@ -133,6 +135,57 @@ test("overview averages use the same complete-month planner math", () => {
   assert.equal(plan.actual.income, 1500);
   assert.equal(plan.actual.gap, 1000);
   assert.deepEqual(plan.partialMonths, ["2026-03"]);
+});
+
+test("adjusted monthly gap uses income minus adjusted spend", () => {
+  const spend = [
+    row({ id: "a", date: "2026-01-10", amount: 1000, merchant: "Harbor Tax Office", category: "FINANCIAL" }),
+    row({ id: "b", date: "2026-02-10", amount: 1000, merchant: "Harbor Tax Office", category: "FINANCIAL" }),
+    row({ id: "c", date: "2026-01-12", amount: 200, merchant: "Greenmarket", category: "GROCERIES" }),
+    row({ id: "d", date: "2026-02-12", amount: 200, merchant: "Greenmarket", category: "GROCERIES" }),
+  ];
+  const income = [
+    row({ id: "i1", date: "2026-01-01", amount: -1500, category: "INCOME", merchant: "Payroll" }),
+    row({ id: "i2", date: "2026-02-01", amount: -1500, category: "INCOME", merchant: "Payroll" }),
+  ];
+  const plan = buildPlanner(spend, income, { start: "2026-01-01", end: "2026-02-28", preset: "custom", label: "Custom" }, "2026-03-01", {
+    ...scenario,
+    rules: [{ kind: "merchant", key: "harbortaxoffice", label: "Harbor Tax Office", mode: "exclude", amount: 0 }],
+  });
+  assert.equal(plan.actual.gap, 300);
+  assert.equal(plan.adjusted.spend, 200);
+  assert.equal(plan.adjusted.gap, 1300);
+});
+
+test("scenario rows remove excluded spend before KPI totals", async () => {
+  const { summarize } = await import("../lib/finance/ledger.ts");
+  const { applyScenarioRows } = await import("../lib/finance/planner.ts");
+  const spend = [
+    row({ id: "a", date: "2026-01-10", amount: 800, merchant: "Harbor Tax Office", category: "FINANCIAL" }),
+    row({ id: "b", date: "2026-01-12", amount: 200, merchant: "Greenmarket", category: "GROCERIES" }),
+  ];
+  const income = [row({ id: "i1", date: "2026-01-01", amount: -1500, category: "INCOME", merchant: "Payroll" })];
+  const range = { start: "2026-01-01", end: "2026-01-31", preset: "custom", label: "Custom" };
+  const adjusted = applyScenarioRows(spend, {
+    ...scenario,
+    rules: [{ kind: "merchant", key: "harbortaxoffice", label: "Harbor Tax Office", mode: "exclude", amount: 0 }],
+  }, range);
+  const totals = summarize(adjusted, income);
+  assert.equal(totals.spent, 200);
+  assert.equal(totals.net, 1300);
+});
+
+test("empty exclude search still lists the top merchants and categories by spend", () => {
+  const rows = [
+    row({ id: "a", merchant: "Harbor Tax Office", category: "FINANCIAL", amount: 900 }),
+    row({ id: "b", merchant: "Greenmarket", category: "GROCERIES", amount: 120 }),
+    row({ id: "c", merchant: "Corner Cafe", category: "DINING", amount: 40 }),
+  ];
+  const visible = filterPickerOptions(pickerOptions(rows), "");
+  assert.deepEqual(visible.merchants.map((item) => item.label), ["Harbor Tax Office", "Greenmarket", "Corner Cafe"]);
+  assert.equal(visible.categories[0].key, "FINANCIAL");
+  const searched = filterPickerOptions(pickerOptions(rows), "green");
+  assert.deepEqual(searched.merchants.map((item) => item.label), ["Greenmarket"]);
 });
 
 test("planner reports adjusted averages after a scenario rule", () => {

@@ -66,6 +66,10 @@ h2 { font-size: 22px; }
 .panel header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 14px; }
 .panel header small { color: var(--muted); }
 .bars, .stack { display: grid; gap: 8px; }
+.barRow { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: start; position: relative; }
+.barRow.excluded .bar { opacity: 0.55; }
+.barRow.excluded .bar span { text-decoration: line-through; }
+.scenarioMenuWrap { position: relative; display: flex; gap: 4px; align-items: center; }
 .bar { width: 100%; text-align: left; background: #12191f; border: 1px solid transparent; border-radius: 12px; padding: 10px; cursor: pointer; }
 .bar.selected { border-color: #5dcaa0; }
 .bar div, .alertRow { display: flex; justify-content: space-between; gap: 12px; }
@@ -76,6 +80,17 @@ h2 { font-size: 22px; }
 .trendBars { display: flex; align-items: end; gap: 3px; height: 150px; width: 100%; }
 .trendBars i { width: 50%; margin: 0; }
 .trendBars .spend { background: #e2b15a; }
+.trendBars .spend.ghost { opacity: 0.28; }
+.scenarioChips { margin: 0 0 12px; }
+.scenarioList { align-items: flex-start; }
+.scenarioChip { position: relative; display: flex; gap: 4px; align-items: center; }
+.chipMenu { padding: 9px 10px; }
+.scenarioMenu {
+  position: absolute; top: calc(100% + 6px); right: 0; left: auto; z-index: 3;
+  display: grid; gap: 4px; min-width: 120px; padding: 8px;
+  background: #12191f; border: 1px solid var(--line); border-radius: 12px;
+}
+.scenarioBanner, .drillBar { margin: 0 0 12px; }
 .trendBars .income { background: #5dcaa0; }
 .heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(12px, 1fr)); gap: 4px; }
 .heat i { display: block; aspect-ratio: 1; border-radius: 3px; background: #5dcaa0; }
@@ -109,6 +124,11 @@ h2 { font-size: 22px; }
 .averagesGrid span { display: block; color: var(--muted); font-size: 12px; }
 .averagesGrid strong { display: block; margin-top: 4px; font-size: 20px; }
 .averagesRow small { display: block; margin-top: 10px; color: var(--muted); }
+.preferreds .chips { margin: 10px 0; }
+.preferredsSales p { margin: 0; color: var(--muted); }
+.preferreds input, .preferreds input[type="range"] { width: 100%; background: #10171c; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
+.preferreds input[type="range"] { padding: 0; accent-color: #e2b15a; }
+.preferreds label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
 .planner h3 { margin: 0 0 10px; font-size: 16px; }
 .planner input, .planner input[type="range"] { width: 100%; background: #10171c; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
 .planner input[type="range"] { padding: 0; accent-color: #e2b15a; }

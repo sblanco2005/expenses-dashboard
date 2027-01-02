@@ -72,7 +72,11 @@ export function monthKey(iso: string): string {
 
 export function formatRangeLabel(start: string, end: string): string {
   const fmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-  return `${fmt.format(new Date(`${start}T12:00:00Z`))} – ${fmt.format(new Date(`${end}T12:00:00Z`))}`;
+  const format = (value: string) => {
+    const date = new Date(`${value}T12:00:00Z`);
+    return Number.isNaN(date.getTime()) ? value : fmt.format(date);
+  };
+  return `${format(start)} – ${format(end)}`;
 }
 
 /** Early January defaults to last year so the board is not stuck on a one-day YTD window. */
