@@ -1,4 +1,6 @@
 import { DEFAULT_ASSUMPTIONS, type PlannerAssumptions, type Scenario, type ScenarioRule } from "../finance/planner";
+import { merchantKey } from "../finance/classify";
+import { normalizeMerchant } from "./merchants";
 import { endOfMonth, formatRangeLabel, type DateRange } from "../finance/dates";
 import { readStorage, writeStorage } from "./storage";
 
@@ -66,10 +68,15 @@ export function sanitizeRule(rule: unknown): ScenarioRule | null {
   if (typeof item.key !== "string" || !item.key.trim()) return null;
   const mode = item.mode === "override" ? "override" : "exclude";
   const amount = finite(item.amount, 0);
+  const rawLabel = typeof item.label === "string" && item.label.trim() ? item.label : item.key;
+  if (item.kind === "merchant") {
+    const label = normalizeMerchant(rawLabel, rawLabel);
+    return { kind: "merchant", key: merchantKey(label), label, mode, amount };
+  }
   return {
     kind: item.kind,
     key: item.key,
-    label: typeof item.label === "string" && item.label.trim() ? item.label : item.key,
+    label: rawLabel,
     mode,
     amount,
   };

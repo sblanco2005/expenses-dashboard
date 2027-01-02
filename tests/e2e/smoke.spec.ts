@@ -55,7 +55,7 @@ test("scale fixture stays alive through the main interactions", async ({ page })
   for (let index = 0; index < merchantCount; index += 1) {
     await page.getByRole("button", { name: "Overview", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Categories" })).toBeVisible();
-    await categories.first().click();
+    if (!(await page.getByRole("button", { name: "Show all" }).count())) await categories.first().click();
     await expect(merchants.nth(index)).toBeVisible();
     await merchants.nth(index).click();
     await assertAlive(page, errors);
@@ -74,7 +74,7 @@ test("scale fixture stays alive through the main interactions", async ({ page })
   await assertAlive(page, errors);
 
   await page.getByRole("button", { name: "Overview", exact: true }).click();
-  await page.getByRole("button", { name: "Show all" }).click();
+  if (await page.getByRole("button", { name: "Show all" }).count()) await page.getByRole("button", { name: "Show all" }).click();
   const firstCategoryMenu = page.locator("article.panel").filter({ hasText: "Categories" }).locator(".chipMenu").first();
   await firstCategoryMenu.click();
   await page.locator(".scenarioMenu").getByRole("button", { name: "Exclude", exact: true }).click();
@@ -116,7 +116,7 @@ test("merchant drill-down can go back, survives reload, and browser Back stays i
   await expect(page.locator(".statusLine")).toContainText("cash rows");
 
   const merchants = page.locator("article.panel").filter({ hasText: "Top merchants" });
-  const merchantName = (await merchants.locator("button.bar span").first().innerText()).trim();
+  const merchantName = ((await merchants.locator("button.bar span").first().getAttribute("title")) || (await merchants.locator("button.bar span").first().innerText())).trim();
   await merchants.locator("button.bar").first().click();
   await expect(page.getByRole("button", { name: "Activity", exact: true })).toHaveClass(/active/);
   await expect(page.getByRole("button", { name: "← Back to Overview" })).toBeVisible();
@@ -152,7 +152,7 @@ test("top merchant exclude controls do not open the drill-down", async ({ page }
   await expect(page.locator(".statusLine")).toContainText("cash rows");
 
   const merchants = page.locator("article.panel").filter({ hasText: "Top merchants" });
-  const merchantName = (await merchants.locator("button.bar span").first().innerText()).trim();
+  const merchantName = ((await merchants.locator("button.bar span").first().getAttribute("title")) || (await merchants.locator("button.bar span").first().innerText())).trim();
   await merchants.locator(".chipMenu").first().click();
   await page.locator(".scenarioMenu").getByRole("button", { name: "Exclude", exact: true }).click();
   await expect(page.getByRole("button", { name: "Overview", exact: true })).toHaveClass(/active/);

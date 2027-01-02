@@ -8,6 +8,7 @@ export type ClassifiedCash = CashTransaction & {
   incomeAmount: number;
   estimated: boolean;
   category: string;
+  rawMerchant?: string;
 };
 
 const CATEGORY_ALIASES: Record<string, string> = {
