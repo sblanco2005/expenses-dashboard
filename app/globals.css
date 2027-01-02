@@ -96,7 +96,7 @@ h2 { font-size: 22px; }
 .heatTip { bottom: auto; transform: none; }
 .trend { display: flex; align-items: end; gap: 8px; min-height: 180px; padding-bottom: 8px; }
 .trendCol { flex: 1; display: grid; gap: 6px; justify-items: center; }
-.trendBars { display: flex; align-items: end; gap: 3px; height: 150px; width: 100%; }
+.trendBars { display: flex; align-items: end; gap: 3px; height: 150px; width: 100%; max-width: 48px; margin: 0 auto; }
 .trendBars i { width: 50%; margin: 0; }
 .trendBars .spend { background: #e2b15a; }
 .trendBars .spend.ghost { opacity: 0.28; }

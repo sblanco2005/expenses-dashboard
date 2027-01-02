@@ -82,8 +82,8 @@ test("scale fixture stays alive through the main interactions", async ({ page })
   await expect(page.getByRole("button", { name: "Reset to actuals" })).toBeVisible();
   await expect(page.locator(".scenarioChips")).toContainText("excluded");
 
-  if (!(await page.getByLabel(/annual override/).count())) await firstCategoryMenu.click();
-  await page.getByLabel(/annual override/).fill("12000");
+  if (!(await page.getByLabel(/period override/).count())) await firstCategoryMenu.click();
+  await page.getByLabel(/period override/).fill("12000");
   await page.locator(".scenarioMenu").getByRole("button", { name: "Set", exact: true }).click();
   await assertAlive(page, errors);
 
@@ -162,7 +162,7 @@ test("top merchant exclude controls do not open the drill-down", async ({ page }
   await expect(page.locator(".scenarioChips")).toHaveCount(0);
 
   await merchants.locator(".chipMenu").first().click();
-  await page.getByLabel(/annual override/).fill("1200");
+  await page.getByLabel(/period override/).fill("1200");
   await page.locator(".scenarioMenu").getByRole("button", { name: "Set", exact: true }).click();
   await expect(page.getByRole("button", { name: "Overview", exact: true })).toHaveClass(/active/);
   await expect(page.locator(".scenarioChips")).toContainText(merchantName);
@@ -247,6 +247,38 @@ test("trend and heatmap tooltips work and a day opens Activity", async ({ page }
   await expect(page.locator("section.planner").getByRole("tooltip")).toContainText("Adjusted spend");
   await expect(page.locator("section.planner").getByRole("tooltip")).toContainText("actual");
   await page.getByRole("button", { name: "Reset to actuals" }).click();
+  await assertAlive(page, errors);
+});
+
+test("scenario overrides stay on the period where they were set", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?fixture=scale");
+  await expect(page.locator(".statusLine")).toContainText("cash rows");
+  await page.getByRole("button", { name: "Last month", exact: true }).click();
+  const periodLabel = await page.locator(".rangeLabel").innerText();
+
+  const merchants = page.locator("article.panel").filter({ hasText: "Top merchants" });
+  await merchants.locator(".chipMenu").first().click();
+  await page.getByLabel(/period override/).fill("12000");
+  await page.locator(".scenarioMenu").getByRole("button", { name: "Set", exact: true }).click();
+  await expect(page.locator(".scenarioBanner").getByText("Scenario for Dec 2026", { exact: true })).toBeVisible();
+  await expect(page.locator(".scenarioChips")).toContainText("Scenario estimate");
+  await expect(merchants.getByText("Scenario estimate")).toBeVisible();
+  await expect(page.locator("article.panel").filter({ hasText: "Alerts" })).not.toContainText("$1,019.18");
+  const transactions = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Transactions" }) });
+  await expect(transactions).not.toContainText("Scenario estimate");
+  await expect(transactions).not.toContainText("$12,000.00");
+
+  await page.getByRole("button", { name: "2026", exact: true }).click();
+  await expect(page.locator(".scenarioChips")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reset to actuals" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Last month", exact: true }).click();
+  await expect(page.locator(".rangeLabel")).toHaveText(periodLabel);
+  await expect(page.locator(".scenarioChips")).toContainText("Scenario estimate");
+  await page.getByRole("button", { name: "Reset to actuals" }).click();
+  await expect(page.locator(".scenarioChips")).toHaveCount(0);
   await assertAlive(page, errors);
 });
 

@@ -76,7 +76,8 @@ test("excluding a merchant and overriding a category change adjusted spend", () 
   const excluded = adjustedSpendRows(rows, [{ kind: "merchant", key: "harbortaxoffice", label: "Harbor Tax Office", mode: "exclude", amount: 0 }]);
   assert.equal(excluded.rows.reduce((sum, item) => sum + item.spendAmount, 0), 100);
   const overridden = adjustedSpendRows(rows, [{ kind: "merchant", key: "harbortaxoffice", label: "Harbor Tax Office", mode: "override", amount: 10000 }]);
-  assert.equal(overridden.rows.reduce((sum, item) => sum + item.spendAmount, 0), 10100);
+  assert.equal(overridden.rows.reduce((sum, item) => sum + item.spendAmount, 0) + overridden.estimates.reduce((sum, item) => sum + item.amount, 0), 10100);
+  assert.equal(overridden.rows.some((item) => String(item.id).startsWith("override-")), false);
 });
 
 test("required take-home and gross-up follow the stated assumptions", () => {
