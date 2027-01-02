@@ -76,6 +76,17 @@ h2 { font-size: 22px; }
 .trendBars { display: flex; align-items: end; gap: 3px; height: 150px; width: 100%; }
 .trendBars i { width: 50%; margin: 0; }
 .trendBars .spend { background: #e2b15a; }
+.trendBars .spend.ghost { opacity: 0.28; }
+.scenarioChips { margin: 0 0 12px; }
+.scenarioList { align-items: flex-start; }
+.scenarioChip { position: relative; display: flex; gap: 4px; align-items: center; }
+.chipMenu { padding: 9px 10px; }
+.scenarioMenu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 3;
+  display: grid; gap: 4px; min-width: 120px; padding: 8px;
+  background: #12191f; border: 1px solid var(--line); border-radius: 12px;
+}
+.scenarioBanner { margin: 0 0 12px; }
 .trendBars .income { background: #5dcaa0; }
 .heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(12px, 1fr)); gap: 4px; }
 .heat i { display: block; aspect-ratio: 1; border-radius: 3px; background: #5dcaa0; }

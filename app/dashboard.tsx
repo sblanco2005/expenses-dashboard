@@ -33,7 +33,7 @@ import { browserReviewedStore, browserScenarioStore, fetchGoogleEmail, loadSampl
 import type { ScenarioBook } from "../lib/data/scenarios";
 import { PlannerPanel } from "./planner";
 import { PanelBoundary } from "./error-boundary";
-import { buildPlanner, filteredMonthlySpend } from "../lib/finance/planner";
+import { applyScenarioRows, buildPlanner, filteredMonthlySpend, scenarioHasAdjustments } from "../lib/finance/planner";
 import { latestHoldingsByInstitution } from "../lib/finance/parse";
 import { institutionLabel } from "../lib/finance/sources";
 import { needsReview } from "../lib/finance/classify";
@@ -86,6 +86,7 @@ export default function Dashboard() {
   const reviewedStore = useRef(browserReviewedStore());
   const scenarioStore = useRef(browserScenarioStore());
   const [scenarioBook, setScenarioBook] = useState<ScenarioBook | null>(null);
+  const [scenarioOn, setScenarioOn] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [clientId, setClientId] = useState("");
   const [allowedEmail, setAllowedEmail] = useState("");
@@ -102,15 +103,23 @@ export default function Dashboard() {
   const priorRows = useMemo(() => filterCash(classified, prior, source), [classified, prior, source]);
   const incomeRows = useMemo(() => incomeBaseline(classified, range), [classified, range]);
   const priorIncome = useMemo(() => incomeBaseline(classified, prior), [classified, prior]);
-  const totals = useMemo(() => summarize(periodRows, incomeRows, reviewedIds), [periodRows, incomeRows, reviewedIds]);
+  const activeScenario = scenarioBook?.scenarios.find((item) => item.id === scenarioBook.activeId) ?? scenarioBook?.scenarios[0] ?? null;
+  const scenarioApplied = scenarioOn && scenarioHasAdjustments(activeScenario);
+  const scenarioRows = useMemo(
+    () => (scenarioApplied ? applyScenarioRows(periodRows, activeScenario, range) : periodRows),
+    [scenarioApplied, periodRows, activeScenario, range],
+  );
+  const totals = useMemo(() => summarize(scenarioRows, incomeRows, reviewedIds), [scenarioRows, incomeRows, reviewedIds]);
+  const actualTotals = useMemo(() => summarize(periodRows, incomeRows, reviewedIds), [periodRows, incomeRows, reviewedIds]);
   const priorTotals = useMemo(() => summarize(priorRows, priorIncome), [priorRows, priorIncome]);
-  const categories = useMemo(() => categoryBreakdown(periodRows), [periodRows]);
-  const merchants = useMemo(() => merchantBreakdown(periodRows, category), [periodRows, category]);
-  const trend = useMemo(() => monthlyTrend(periodRows, incomeRows), [periodRows, incomeRows]);
-  const days = useMemo(() => dailySpend(periodRows), [periodRows]);
-  const accounts = useMemo(() => accountSlices(periodRows, incomeRows), [periodRows, incomeRows]);
+  const categories = useMemo(() => categoryBreakdown(scenarioRows), [scenarioRows]);
+  const merchants = useMemo(() => merchantBreakdown(scenarioRows, category), [scenarioRows, category]);
+  const boardRows = scenarioApplied ? scenarioRows : periodRows;
+  const trend = useMemo(() => monthlyTrend(boardRows, incomeRows), [boardRows, incomeRows]);
+  const days = useMemo(() => dailySpend(boardRows), [boardRows]);
+  const accounts = useMemo(() => accountSlices(boardRows, incomeRows), [boardRows, incomeRows]);
   const recurring = useMemo(() => detectRecurring(classified.filter((row) => source === "all" || row.source === source)), [classified, source]);
-  const alerts = useMemo(() => detectAlerts(periodRows, classified), [periodRows, classified]);
+  const alerts = useMemo(() => detectAlerts(boardRows, classified), [boardRows, classified]);
   const freshness = useMemo(() => (ledger ? sourceFreshness(ledger.syncLog, [...classified, ...ledger.investments], reviewedIds) : []), [ledger, classified, reviewedIds]);
   const investments = useMemo(() => (ledger ? investmentSummaries(ledger.investments, range, reviewedIds) : []), [ledger, range, reviewedIds]);
   const reviewRows = useMemo(() => {
@@ -133,11 +142,11 @@ export default function Dashboard() {
       pretax401k: 0.07,
       roth401k: 0.03,
     };
-    return buildPlanner(periodRows, incomeRows, range, today, scenario);
-  }, [periodRows, incomeRows, range, today, scenarioBook]);
+    return buildPlanner(scenarioApplied ? scenarioRows : periodRows, incomeRows, range, today, scenarioApplied ? scenario : { ...scenario, rules: [] });
+  }, [periodRows, scenarioRows, incomeRows, range, today, scenarioBook, scenarioApplied]);
   const filteredAverage = useMemo(
-    () => filteredMonthlySpend(periodRows, incomeRows, range, today, { category, merchant }),
-    [periodRows, incomeRows, range, today, category, merchant],
+    () => filteredMonthlySpend(scenarioRows, incomeRows, range, today, { category, merchant }),
+    [scenarioRows, incomeRows, range, today, category, merchant],
   );
   const visibleTx = useMemo(() => {
     let rows = periodRows;
@@ -188,7 +197,10 @@ export default function Dashboard() {
     reviewedStore.current = browserReviewedStore();
     setReviewedIds(reviewedStore.current.read());
     scenarioStore.current = browserScenarioStore();
-    setScenarioBook(scenarioStore.current.read());
+    const book = scenarioStore.current.read();
+    setScenarioBook(book);
+    const active = book.scenarios.find((item) => item.id === book.activeId) ?? book.scenarios[0];
+    setScenarioOn(scenarioHasAdjustments(active));
     setClientId(readClientId());
     setAllowedEmail(readAllowedEmail());
     const params = new URLSearchParams(window.location.search);
@@ -326,27 +338,46 @@ export default function Dashboard() {
           range={range}
           today={today}
           book={scenarioBook}
-          onChange={(book) => { scenarioStore.current.write(book); setScenarioBook(book); }}
+          scenarioOn={scenarioOn}
+          onBack={() => setView("overview")}
+          onScenarioOn={setScenarioOn}
+          onChange={(book) => {
+            scenarioStore.current.write(book);
+            setScenarioBook(book);
+            const active = book.scenarios.find((item) => item.id === book.activeId) ?? book.scenarios[0];
+            if (!scenarioHasAdjustments(active)) setScenarioOn(false);
+          }}
         />
         </PanelBoundary>
       )}
 
-      <section className="hero">
+      {view !== "planner" && activeScenario && scenarioHasAdjustments(activeScenario) && (
+        <div className="reviewTools scenarioBanner">
+          <button className={scenarioOn ? "primary" : "ghost"} onClick={() => setScenarioOn((value) => !value)}>
+            Scenario: {activeScenario.name} {scenarioOn ? "on" : "off"}
+          </button>
+          {scenarioOn && <button className="ghost" onClick={() => setScenarioOn(false)}>Turn off scenario</button>}
+          {view !== "overview" && <button className="ghost" onClick={() => setView("overview")}>Back to Overview</button>}
+        </div>
+      )}
+
+      {view === "overview" && <section className="hero">
         <article className="heroMain">
           <span>SPENT THIS PERIOD</span>
           <strong>{money.format(totals.spent)}</strong>
           <small>
             {spendDelta === null ? "No prior-period spend to compare" : `${spendDelta >= 0 ? "+" : ""}${spendDelta.toFixed(1)}% vs ${prior.label.toLowerCase()} (${money.format(priorTotals.spent)})`}
           </small>
+          {scenarioApplied && <em>Scenario applied · actual {money.format(actualTotals.spent)}</em>}
           {totals.estimatedSpend > 0 && <em>Includes {money.format(totals.estimatedSpend)} estimated Target card payments</em>}
         </article>
         <Metric label="Income" value={money.format(totals.income)} detail="Wells Fargo deposits categorized as income" />
-        <Metric label="Net cash flow" value={money.format(totals.net)} detail={totals.net >= 0 ? "Income covered spending" : "Spending exceeded income"} tone={totals.net >= 0 ? "good" : "bad"} />
-        <Metric label="Savings rate" value={totals.savingsRate === null ? "—" : `${(totals.savingsRate * 100).toFixed(1)}%`} detail="Net cash flow divided by income" />
+        <Metric label="Net cash flow" value={money.format(totals.net)} detail={scenarioApplied ? `Scenario applied · actual ${money.format(actualTotals.net)}` : (totals.net >= 0 ? "Income covered spending" : "Spending exceeded income")} tone={totals.net >= 0 ? "good" : "bad"} />
+        <Metric label="Savings rate" value={totals.savingsRate === null ? "—" : `${(totals.savingsRate * 100).toFixed(1)}%`} detail={scenarioApplied ? `Scenario applied · actual ${actualTotals.savingsRate === null ? "—" : `${(actualTotals.savingsRate * 100).toFixed(1)}%`}` : "Net cash flow divided by income"} />
         <Metric label="Refunds netted" value={money.format(totals.refunds)} detail="Credits reduce spending" />
-      </section>
+      </section>}
 
-      {overviewPlan && (
+      {view === "overview" && overviewPlan && (
         <PanelBoundary title="Monthly averages">
         <section className="panel averagesRow" aria-label="Monthly averages">
           <header>
@@ -357,18 +388,18 @@ export default function Dashboard() {
             </div>
           </header>
           <div className="averagesGrid">
-            <div><span>Avg monthly spend</span><strong>{money.format(overviewPlan.actual.spend)}</strong></div>
+            <div><span>Avg monthly spend</span><strong>{money.format(scenarioApplied ? overviewPlan.adjusted.spend : overviewPlan.actual.spend)}</strong></div>
             <div><span>Avg monthly income</span><strong>{money.format(overviewPlan.actual.income)}</strong></div>
-            <div><span>Avg monthly gap</span><strong>{money.format(overviewPlan.actual.gap)}</strong></div>
+            <div><span>Avg monthly gap</span><strong>{money.format(scenarioApplied ? overviewPlan.adjusted.gap : overviewPlan.actual.gap)}</strong></div>
             {filteredAverage && <div><span>{filteredAverage.label} avg / month</span><strong>{money.format(filteredAverage.spend)}</strong></div>}
-            {scenarioBook && scenarioBook.scenarios.some((item) => (item.rules ?? []).length > 0 || item.savingsRate > 0) && (
+            {scenarioApplied && (
               <>
                 <div><span>Adjusted avg spend</span><strong>{money.format(overviewPlan.adjusted.spend)}</strong></div>
                 <div><span>Required monthly take-home</span><strong>{money.format(overviewPlan.takeHome)}</strong></div>
               </>
             )}
           </div>
-          <small>{overviewPlan.actual.months} complete month{overviewPlan.actual.months === 1 ? "" : "s"}{overviewPlan.partialMonths.length ? ` · partial months left out: ${overviewPlan.partialMonths.join(", ")}` : ""}{filteredAverage ? ` · filter ${filteredAverage.label}` : ""}</small>
+          <small>{overviewPlan.actual.months} complete month{overviewPlan.actual.months === 1 ? "" : "s"}{overviewPlan.partialMonths.length ? ` · partial months left out: ${overviewPlan.partialMonths.join(", ")}` : ""}{filteredAverage ? ` · filter ${filteredAverage.label}` : ""}{scenarioApplied ? ` · Scenario applied · actual ${money.format(overviewPlan.actual.spend)}/mo` : ""}</small>
         </section>
         </PanelBoundary>
       )}
@@ -554,7 +585,7 @@ export default function Dashboard() {
         </PanelBoundary>
       )}
 
-      <PanelBoundary title="Source freshness">
+      {view === "overview" && <PanelBoundary title="Source freshness">
       <section className="panel">
         <header><h2>Source freshness</h2><small>Latest Sync log run for each account</small></header>
         <div className="freshGrid">
@@ -575,11 +606,11 @@ export default function Dashboard() {
         {totals.reviewCount > 0 && <p className="reviewNote">{totals.reviewCount} cash row{totals.reviewCount === 1 ? "" : "s"} in this range {totals.reviewCount === 1 ? "is" : "are"} marked needs_review.</p>}
         {ledger && ledger.duplicatesDropped > 0 && <p className="reviewNote">{ledger.duplicatesDropped} duplicate provider ID{ledger.duplicatesDropped === 1 ? "" : "s"} {ledger.duplicatesDropped === 1 ? "was" : "were"} ignored.</p>}
       </section>
-      </PanelBoundary>
+      </PanelBoundary>}
 
-      <footer>
+      {view === "overview" && <footer>
         Transfers, card payments, and internal moves are excluded from spending and income. Refunds net against spending. Target card payments are estimated because those purchases are not imported as card rows.
-      </footer>
+      </footer>}
     </div>
   );
 }
