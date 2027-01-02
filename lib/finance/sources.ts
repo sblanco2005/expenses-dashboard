@@ -103,8 +103,8 @@ export function foldBlankMasks<T extends AccountRef>(rows: T[]): T[] {
   });
 }
 
-export function cleanSyncNotes(notes: string): string {
-  const collapsed = notes.replace(/(?:\[object Object\]\s*,?\s*)+/g, (match) => {
+export function cleanSyncNotes(notes: string | null | undefined): string {
+  const collapsed = String(notes ?? "").replace(/(?:\[object Object\]\s*,?\s*)+/g, (match) => {
     const count = match.match(/\[object Object\]/g)?.length ?? 0;
     return count > 0 ? `(${count} overlap rows) ` : "";
   });

@@ -66,6 +66,10 @@ h2 { font-size: 22px; }
 .panel header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 14px; }
 .panel header small { color: var(--muted); }
 .bars, .stack { display: grid; gap: 8px; }
+.barRow { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: start; position: relative; }
+.barRow.excluded .bar { opacity: 0.55; }
+.barRow.excluded .bar span { text-decoration: line-through; }
+.scenarioMenuWrap { position: relative; display: flex; gap: 4px; align-items: center; }
 .bar { width: 100%; text-align: left; background: #12191f; border: 1px solid transparent; border-radius: 12px; padding: 10px; cursor: pointer; }
 .bar.selected { border-color: #5dcaa0; }
 .bar div, .alertRow { display: flex; justify-content: space-between; gap: 12px; }
@@ -82,7 +86,7 @@ h2 { font-size: 22px; }
 .scenarioChip { position: relative; display: flex; gap: 4px; align-items: center; }
 .chipMenu { padding: 9px 10px; }
 .scenarioMenu {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 3;
+  position: absolute; top: calc(100% + 6px); right: 0; left: auto; z-index: 3;
   display: grid; gap: 4px; min-width: 120px; padding: 8px;
   background: #12191f; border: 1px solid var(--line); border-radius: 12px;
 }

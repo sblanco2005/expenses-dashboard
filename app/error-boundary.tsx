@@ -2,6 +2,29 @@
 
 import { Component, type ReactNode } from "react";
 
+export class RootBoundary extends Component<{ children: ReactNode; onReload: () => void }, { error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <main className="shell">
+          <section className="panel">
+            <h1>Something went wrong — Reload data</h1>
+            <p className="empty">{this.state.error.message}</p>
+            <button className="primary" onClick={() => { this.setState({ error: null }); this.props.onReload(); }}>Reload data</button>
+          </section>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export class PanelBoundary extends Component<{ title: string; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
 

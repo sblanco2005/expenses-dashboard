@@ -29,14 +29,36 @@ export function createReviewedStore(storage?: Pick<Storage, "getItem" | "setItem
       }
     },
     write(ids) {
-      storage.setItem(REVIEWED_STORAGE_KEY, JSON.stringify([...new Set(ids)]));
+      try {
+        storage.setItem(REVIEWED_STORAGE_KEY, JSON.stringify([...new Set(ids)]));
+      } catch {
+        // Keep going when the browser blocks storage. Callers still receive the next id list from memory if we tracked it.
+      }
     },
   };
 }
 
 export function browserReviewedStore(): ReviewedStore {
   if (typeof window === "undefined") return memoryStore();
-  return createReviewedStore(window.localStorage);
+  let memory: string[] | null = null;
+  const disk = createReviewedStore({
+    getItem: (key) => {
+      try { return window.localStorage.getItem(key); } catch { return null; }
+    },
+    setItem: (key, value) => {
+      try { window.localStorage.setItem(key, value); } catch { /* The in-memory list still updates. */ }
+    },
+  });
+  return {
+    read() {
+      if (!memory) memory = disk.read();
+      return [...memory];
+    },
+    write(ids) {
+      memory = [...new Set(ids)];
+      disk.write(memory);
+    },
+  };
 }
 
 export function markReviewed(store: ReviewedStore, ids: string[]): string[] {

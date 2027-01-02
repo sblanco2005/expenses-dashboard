@@ -4,6 +4,7 @@
  */
 export type { DataSource, Ledger, CashTransaction, InvestmentActivity, SyncEntry } from "./types";
 export { sampleSource, loadSampleLedger, sampleWorkbook } from "./sample";
+export { loadScaleLedger, scaleWorkbook } from "./scale-fixture";
 export { sheetsSource, fetchDashboardWorkbook, fetchGoogleEmail } from "./sheets";
 export { DASHBOARD_SHEET_ID, GOOGLE_SCOPES, CLIENT_ID_STORAGE_KEY, TOKEN_STORAGE_KEY, ALLOWED_EMAIL_STORAGE_KEY } from "./config";
 export {
@@ -16,5 +17,6 @@ export {
   reviewKey,
 } from "./reviewed";
 export type { ReviewedStore } from "./reviewed";
-export { SCENARIO_STORAGE_KEY, browserScenarioStore, createScenarioStore, deleteScenario, isBaseScenario, renameScenario, resetScenario } from "./scenarios";
-export type { ScenarioBook, ScenarioStore } from "./scenarios";
+export { SCENARIO_STORAGE_KEY, browserScenarioStore, createScenarioStore, migrateScenario, blankWorkingScenario, asPlannerScenario } from "./scenarios";
+export type { WorkingScenario, ScenarioStore } from "./scenarios";
+export { rememberLedger, cachedLedger, restoreLedger } from "./ledger-cache";

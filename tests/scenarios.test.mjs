@@ -1,16 +1,51 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createScenarioStore, deleteScenario, normalizeBook, renameScenario, resetScenario } from "../lib/data/scenarios.ts";
+import { createScenarioStore, migrateScenario } from "../lib/data/scenarios.ts";
 import { prettyCategory } from "../lib/finance/classify.ts";
-import { blankScenario } from "../lib/finance/planner.ts";
+import { adjustedSpendRows } from "../lib/finance/planner.ts";
+import { classifyCash } from "../lib/finance/classify.ts";
 
-test("normalizeBook fills missing scenario rules so a category click cannot blank the board", () => {
-  const book = normalizeBook({
-    activeId: "bad",
-    scenarios: [{ id: "bad", name: "Saved plan", savingsRate: 0.2 }],
+test("migrateScenario keeps one working scenario from an older multi-scenario book", () => {
+  const migrated = migrateScenario({
+    activeId: "plan-2",
+    scenarios: [
+      { id: "base", name: "Base plan", rules: [], savingsRate: 0, taxRate: 0.35, pretax401k: 0.07, roth401k: 0.03 },
+      { id: "plan-2", name: "Plan 2", rules: [{ kind: "merchant", key: "irs", label: "IRS", mode: "exclude", amount: 0 }], savingsRate: 0.2, taxRate: 0.35, pretax401k: 0.07, roth401k: 0.03 },
+    ],
   });
-  assert.deepEqual(book.scenarios[0].rules, []);
-  assert.equal(book.scenarios[0].taxRate, 0.35);
+  assert.equal(migrated.rules.length, 1);
+  assert.equal(migrated.rules[0].label, "IRS");
+  assert.equal(migrated.savingsRate, 0.2);
+  assert.equal(migrated.enabled, true);
+});
+
+test("null scenario rules are dropped instead of blanking the board", () => {
+  const migrated = migrateScenario({
+    activeId: "bad",
+    scenarios: [{ id: "bad", name: "Saved", rules: [null, { kind: "merchant", key: "irs", label: "IRS", mode: "exclude", amount: 0 }] }],
+  });
+  assert.equal(migrated.rules.length, 1);
+  const row = classifyCash({
+    id: "r1",
+    source: "wells-fargo",
+    accountName: "Wells Fargo",
+    accountMask: "2208",
+    date: "2026-01-15",
+    postingDate: "2026-01-15",
+    merchant: "IRS",
+    description: "IRS",
+    amount: 100,
+    currency: "USD",
+    paymentChannel: null,
+    categoryPrimary: "FINANCIAL",
+    categoryDetailed: "",
+    importedAt: null,
+    reconciliationStatus: "imported",
+    purchasedBy: null,
+    appleType: null,
+  });
+  const adjusted = adjustedSpendRows([row], [null, migrated.rules[0]]);
+  assert.equal(adjusted.rows.length, 0);
 });
 
 test("scenario store repairs a saved book that has no rules array", () => {
@@ -23,27 +58,12 @@ test("scenario store repairs a saved book that has no rules array", () => {
     activeId: "bad",
     scenarios: [{ id: "bad", name: "Saved plan", savingsRate: 0.2 }],
   }));
-  const book = createScenarioStore(storage).read();
-  assert.equal(Array.isArray(book.scenarios[0].rules), true);
+  const scenario = createScenarioStore(storage).read();
+  assert.equal(Array.isArray(scenario.rules), true);
+  assert.equal(scenario.rules.length, 0);
 });
 
 test("prettyCategory accepts a missing category without throwing", () => {
   assert.equal(prettyCategory(undefined), "Other");
   assert.equal(prettyCategory("FINANCIAL"), "Financial");
-});
-
-test("base plan can be renamed and reset, and other plans can be deleted", () => {
-  const base = { ...blankScenario("Base plan", true), rules: [{ kind: "merchant", key: "irs", label: "IRS", mode: "exclude", amount: 0 }] };
-  const extra = { ...blankScenario("Plan 2", false), rules: [{ kind: "category", key: "FINANCIAL", label: "Financial", mode: "exclude", amount: 0 }] };
-  const book = normalizeBook({ activeId: extra.id, scenarios: [base, extra] });
-  assert.equal(book.scenarios[0].base, true);
-  const renamed = renameScenario(book, extra.id, "Tax plan");
-  assert.equal(renamed.scenarios.find((item) => item.id === extra.id)?.name, "Tax plan");
-  const reset = resetScenario(renamed, base.id);
-  assert.deepEqual(reset.scenarios.find((item) => item.id === base.id)?.rules, []);
-  const kept = deleteScenario(reset, base.id);
-  assert.equal(kept.scenarios.some((item) => item.id === base.id), true);
-  const removed = deleteScenario(kept, extra.id);
-  assert.equal(removed.scenarios.length, 1);
-  assert.equal(removed.activeId, base.id);
 });

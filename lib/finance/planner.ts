@@ -74,7 +74,8 @@ export function averageMonths(points: MonthPoint[]): { spend: number; income: nu
   return { spend, income, gap: income - spend, months };
 }
 
-function ruleMatches(row: ClassifiedCash, rule: ScenarioRule): boolean {
+function ruleMatches(row: ClassifiedCash, rule: ScenarioRule | null | undefined): boolean {
+  if (!rule || (rule.kind !== "category" && rule.kind !== "merchant")) return false;
   if (rule.kind === "category") return row.category === rule.key;
   return merchantKey(row.merchant) === rule.key;
 }
@@ -92,7 +93,8 @@ export function adjustedSpendRows(rows: ClassifiedCash[], rules: ScenarioRule[],
   let next = rows.filter((row) => row.kind === "spend" || row.kind === "refund");
   let removed = 0;
   let added = 0;
-  for (const rule of rules) {
+  for (const rule of rules ?? []) {
+    if (!rule || (rule.kind !== "category" && rule.kind !== "merchant") || !rule.key) continue;
     const matched = next.filter((row) => ruleMatches(row, rule));
     const matchedSpend = matched.reduce((sum, row) => sum + row.spendAmount, 0);
     next = next.filter((row) => !ruleMatches(row, rule));
