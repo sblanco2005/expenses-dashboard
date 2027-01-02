@@ -262,7 +262,7 @@ export default function Dashboard() {
     void loadSample();
   }
 
-  const spendDelta = priorTotals.spent === 0 ? null : ((totals.spent - priorTotals.spent) / Math.abs(priorTotals.spent)) * 100;
+  const spendDelta = priorTotals.spent === 0 ? null : ((actualTotals.spent - priorTotals.spent) / Math.abs(priorTotals.spent)) * 100;
   const catMax = categories.reduce((max, row) => Math.max(max, row.amount), 1);
   const merchMax = merchants.reduce((max, row) => Math.max(max, row.amount), 1);
   function persistScenario(next: WorkingScenario) {
@@ -384,7 +384,7 @@ export default function Dashboard() {
           <span>SPENT THIS PERIOD</span>
           <strong>{money.format(totals.spent)}</strong>
           <small>
-            {spendDelta === null ? "No prior-period spend to compare" : `${spendDelta >= 0 ? "+" : ""}${spendDelta.toFixed(1)}% vs ${prior.label.toLowerCase()} (${money.format(priorTotals.spent)})`}
+            {spendDelta === null ? "No prior-period spend to compare" : `${spendDelta >= 0 ? "+" : ""}${spendDelta.toFixed(1)}% vs ${prior.label.toLowerCase()} (${money.format(priorTotals.spent)})${scenarioApplied ? " · actual spend" : ""}`}
           </small>
           {scenarioApplied && <em>Scenario applied · actual {money.format(actualTotals.spent)}</em>}
           {totals.estimatedSpend > 0 && <em>Includes {money.format(totals.estimatedSpend)} estimated Target card payments</em>}
