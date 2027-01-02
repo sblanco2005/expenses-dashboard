@@ -20,5 +20,6 @@ export type { ReviewedStore } from "./reviewed";
 export { SCENARIO_STORAGE_KEY, browserScenarioStore, createScenarioStore, migrateScenario, migrateScenarioBook, blankWorkingScenario, asPlannerScenario, scenarioPeriodKey, scenarioPeriodLabel } from "./scenarios";
 export type { WorkingScenario, ScenarioStore } from "./scenarios";
 export { rememberLedger, cachedLedger, restoreLedger } from "./ledger-cache";
+export { normalizeMerchant, shortMerchant, merchantTooltip, cleanMerchantText } from "./merchants";
 export { PREFERREDS_STORAGE_KEY, readPreferreds, writePreferreds, chosenYield, DEFAULT_PREFERREDS } from "./preferreds";
 export type { PreferredsAssumptions } from "./preferreds";

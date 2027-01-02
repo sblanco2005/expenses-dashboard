@@ -35,6 +35,7 @@ import { asPlannerScenario, blankWorkingScenario, browserReviewedStore, browserS
 import { PanelBoundary } from "./error-boundary";
 import { addEstimatesToTrend, applyScenario, buildPlanner, estimateTotal, filteredMonthlySpend, type ScenarioEstimate, type ScenarioRule } from "../lib/finance/planner";
 import { merchantKey } from "../lib/finance/classify";
+import { merchantTooltip, normalizeMerchant, shortMerchant } from "../lib/data/merchants";
 import { defaultBoardLocation, readBoardLocation, writeBoardSearch, type BoardLocation, type BoardView } from "../lib/ui/board-location";
 import { PreferredsPanel } from "./preferreds";
 import { Heatmap, TrendChart } from "./charts";
@@ -172,7 +173,7 @@ export default function Dashboard() {
     if (kind === "review") rows = rows.filter((row) => needsReview(row.reconciliationStatus) && (showReviewed || !reviewedIds.includes(row.id)));
     else if (kind !== "all") rows = rows.filter((row) => row.kind === kind || (kind === "spend" && row.kind === "refund"));
     if (category) rows = rows.filter((row) => row.category === category || (kind === "income" && row.kind === "income"));
-    if (merchant) rows = rows.filter((row) => row.merchant === merchant);
+    if (merchant) rows = rows.filter((row) => merchantKey(row.merchant) === merchantKey(normalizeMerchant(merchant, merchant)) || row.merchant === merchant);
     if (day) rows = rows.filter((row) => row.date === day);
     return searchTransactions(rows, query);
   }, [periodRows, kind, category, merchant, day, query, reviewedIds, showReviewed]);
@@ -627,7 +628,7 @@ export default function Dashboard() {
                       const nextMerchant = merchant === row.name ? null : row.name;
                       navigate({ merchant: nextMerchant, view: "activity", query: nextMerchant ?? "", returnView: view });
                     }}>
-                      <div><span>{row.name}</span><b>{money.format(row.amount)}</b></div>
+                      <div><span title={row.name}>{shortMerchant(row.name)}</span><b>{money.format(row.amount)}</b></div>
                       <small>{row.estimate ? "Scenario estimate" : `${row.count} transaction${row.count === 1 ? "" : "s"}`}</small>
                       <i style={{ width: `${Math.max(4, row.amount / merchMax * 100)}%` }} />
                     </button>
@@ -686,7 +687,7 @@ export default function Dashboard() {
             <div className="stack">
               {alerts.map((alert) => (
                 <div key={alert.id} className="alertRow">
-                  <div><b>{alert.merchant}</b><small>{alert.date} · {alert.reason} · {alert.source}</small></div>
+                  <div><b title={alert.merchant}>{shortMerchant(alert.merchant)}</b><small>{alert.date} · {alert.reason} · {alert.source}</small></div>
                   <strong>{money.format(alert.amount)}</strong>
                 </div>
               ))}
@@ -920,7 +921,7 @@ function RecurringList({ items }: { items: { merchant: string; monthly: number; 
     <div className="stack">
       {items.slice(0, 8).map((item) => (
         <div key={item.merchant} className="alertRow">
-          <div><b>{item.merchant}</b><small>{item.months} months · {item.account}</small></div>
+          <div><b title={item.merchant}>{shortMerchant(item.merchant)}</b><small>{item.months} months · {item.account}</small></div>
           <strong>{money.format(item.monthly)}/mo</strong>
         </div>
       ))}
@@ -928,7 +929,7 @@ function RecurringList({ items }: { items: { merchant: string; monthly: number; 
   );
 }
 
-function VirtualTable({ rows, reviewedIds }: { rows: ReturnType<typeof prepareLedger>; reviewedIds: string[] }) {
+function VirtualTable({ rows, reviewedIds }: { rows: ClassifiedCash[]; reviewedIds: string[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const rowHeight = 56;
@@ -943,8 +944,8 @@ function VirtualTable({ rows, reviewedIds }: { rows: ReturnType<typeof prepareLe
           <div key={row.id} className={`txRow ${row.kind}`} style={{ top: (start + index) * rowHeight }}>
             <span>{row.date}</span>
             <div>
-              <b>{row.merchant}</b>
-              <small>{row.accountName}{row.accountMask ? ` ••${row.accountMask}` : ""} · {prettyCategory(row.category)}{row.estimated ? " · estimated" : ""}{/needs_review/i.test(row.reconciliationStatus) ? (reviewedIds.includes(row.id) ? " · reviewed" : " · needs review") : ""}</small>
+              <b title={merchantTooltip(row.merchant, row.rawMerchant ?? row.merchant, row.description)}>{shortMerchant(row.merchant)}</b>
+              <small>{row.description && row.description !== row.merchant ? `${row.description} · ` : ""}{row.accountName}{row.accountMask ? ` ••${row.accountMask}` : ""} · {prettyCategory(row.category)}{row.estimated ? " · estimated" : ""}{/needs_review/i.test(row.reconciliationStatus) ? (reviewedIds.includes(row.id) ? " · reviewed" : " · needs review") : ""}</small>
             </div>
             <strong>{row.amount < 0 ? "+" : "−"}{money.format(Math.abs(row.amount))}</strong>
           </div>

@@ -1,5 +1,6 @@
 import { addDays, endOfMonth, inRange, monthKey, type DateRange } from "./dates";
 import { classifyAll, merchantKey, needsReview, prettyCategory, type ClassifiedCash } from "./classify";
+import { normalizeMerchant } from "../data/merchants";
 import type { CashSource, InvestmentActivity, Ledger, SourceId, SyncEntry } from "../data/types";
 import { accountLabel, cleanSyncNotes, compareInstitutions, foldBlankMasks, normalizeInstitution } from "./sources";
 
@@ -455,7 +456,11 @@ export function historyStart(ledger: Ledger): string | undefined {
 }
 
 export function prepareLedger(ledger: Ledger) {
-  return classifyAll(ledger.cash);
+  return classifyAll(ledger.cash).map((row) => ({
+    ...row,
+    rawMerchant: row.rawMerchant ?? row.merchant,
+    merchant: normalizeMerchant(row.merchant, row.description),
+  }));
 }
 
 export function searchTransactions(rows: ClassifiedCash[], query: string): ClassifiedCash[] {
