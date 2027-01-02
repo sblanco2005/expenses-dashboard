@@ -1,4 +1,4 @@
-import { inRange, monthKey, type DateRange } from "./dates";
+import { addDays, endOfMonth, inRange, monthKey, type DateRange } from "./dates";
 import { classifyAll, merchantKey, needsReview, prettyCategory, type ClassifiedCash } from "./classify";
 import type { CashSource, InvestmentActivity, Ledger, SourceId, SyncEntry } from "../data/types";
 import { accountLabel, cleanSyncNotes, compareInstitutions, foldBlankMasks, normalizeInstitution } from "./sources";
@@ -17,7 +17,7 @@ export type Totals = {
   reviewCount: number;
 };
 
-export type NamedAmount = { name: string; amount: number; count: number; category?: string };
+export type NamedAmount = { name: string; amount: number; count: number; category?: string; estimate?: boolean };
 
 export type MonthPoint = { month: string; expenses: number; income: number };
 
@@ -115,8 +115,80 @@ export function summarize(rows: ClassifiedCash[], incomeRows: ClassifiedCash[], 
   };
 }
 
-export function incomeBaseline(all: ClassifiedCash[], range: DateRange): ClassifiedCash[] {
-  return all.filter((row) => row.kind === "income" && inRange(row.date, range.start, range.end));
+export const DEFAULT_PAYCHECK_GRACE_DAYS = 5;
+
+export function clampGraceDays(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_PAYCHECK_GRACE_DAYS;
+  return Math.min(15, Math.max(0, Math.round(value)));
+}
+
+/** Last `graceDays` of a month belong to the following pay month. */
+export function incomePayMonth(date: string, graceDays: number): string {
+  const grace = clampGraceDays(graceDays);
+  const month = date.slice(0, 7);
+  if (grace <= 0) return month;
+  const end = endOfMonth(date);
+  const windowStart = addDays(end, -(grace - 1));
+  if (date < windowStart || date > end) return month;
+  const [year, mon] = month.split("-").map(Number);
+  return mon === 12 ? `${year + 1}-01` : `${year}-${String(mon + 1).padStart(2, "0")}`;
+}
+
+function nextMonthStart(payMonth: string): string {
+  const [year, mon] = payMonth.split("-").map(Number);
+  return mon === 12 ? `${year + 1}-01-01` : `${year}-${String(mon + 1).padStart(2, "0")}-01`;
+}
+
+export function incomeShiftNote(rows: ClassifiedCash[], range: DateRange, graceDays: number, today: string): string | null {
+  const grace = clampGraceDays(graceDays);
+  if (grace <= 0) return null;
+  const included = rows.filter((row) => row.kind === "income" && row.date < range.start && incomeInRange(row, range, grace, today));
+  const excluded = rows.filter((row) => row.kind === "income" && inRange(row.date, range.start, range.end) && !incomeInRange(row, range, grace, today));
+  const parts: string[] = [];
+  if (included.length) {
+    const amount = included.reduce((sum, row) => sum + row.incomeAmount, 0);
+    const sample = included.map((row) => row.date).sort()[0];
+    parts.push(`+${formatShiftMoney(amount)} paid ${formatShiftDay(sample)} counted in ${formatShiftMonth(range.start)}`);
+  }
+  if (excluded.length) {
+    const amount = excluded.reduce((sum, row) => sum + row.incomeAmount, 0);
+    const sample = excluded.map((row) => row.date).sort()[0];
+    const next = incomePayMonth(sample, grace);
+    parts.push(`−${formatShiftMoney(amount)} paid ${formatShiftDay(sample)} counted in ${formatShiftMonth(`${next}-01`)}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
+function formatShiftMoney(amount: number): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
+}
+
+function formatShiftDay(date: string): string {
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+}
+
+function formatShiftMonth(date: string): string {
+  return new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+}
+
+function incomeInRange(row: ClassifiedCash, range: DateRange, graceDays: number, today: string): boolean {
+  if (row.kind !== "income") return false;
+  const grace = clampGraceDays(graceDays);
+  const payMonth = incomePayMonth(row.date, grace);
+  const startMonth = range.start.slice(0, 7);
+  const endMonth = range.end.slice(0, 7);
+  if (payMonth >= startMonth && payMonth <= endMonth) {
+    if (row.date > range.end) return false;
+    if (row.date < range.start) return payMonth === startMonth;
+    return true;
+  }
+  if (row.date < range.start || row.date > range.end) return false;
+  const keepUntilNextMonth = (range.preset === "month" || range.preset === "all") && today < nextMonthStart(payMonth);
+  return keepUntilNextMonth;
+}
+
+export function incomeBaseline(all: ClassifiedCash[], range: DateRange, graceDays = 0, today = range.end): ClassifiedCash[] {
+  return all.filter((row) => incomeInRange(row, range, graceDays, today));
 }
 
 export function categoryBreakdown(rows: ClassifiedCash[]): NamedAmount[] {
@@ -145,7 +217,7 @@ export function merchantBreakdown(rows: ClassifiedCash[], category?: string | nu
   return [...map.values()].sort((a, b) => b.amount - a.amount);
 }
 
-export function monthlyTrend(rows: ClassifiedCash[], incomeRows: ClassifiedCash[]): MonthPoint[] {
+export function monthlyTrend(rows: ClassifiedCash[], incomeRows: ClassifiedCash[], graceDays = 0): MonthPoint[] {
   const map = new Map<string, MonthPoint>();
   for (const row of rows) {
     if (row.kind !== "spend" && row.kind !== "refund") continue;
@@ -155,7 +227,7 @@ export function monthlyTrend(rows: ClassifiedCash[], incomeRows: ClassifiedCash[
     map.set(month, point);
   }
   for (const row of incomeRows) {
-    const month = monthKey(row.date);
+    const month = incomePayMonth(row.date, graceDays);
     const point = map.get(month) ?? { month, expenses: 0, income: 0 };
     point.income += row.incomeAmount;
     map.set(month, point);

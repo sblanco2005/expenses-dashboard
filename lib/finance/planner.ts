@@ -7,7 +7,7 @@ export type ScenarioRule = {
   key: string;
   label: string;
   mode: "exclude" | "override";
-  /** Expected annual amount when mode is override. Pro-rated to the selected period. */
+  /** Amount for the selected period when mode is override. */
   amount: number;
 };
 
@@ -52,6 +52,8 @@ export function filteredMonthlySpend(
   range: DateRange,
   today: string,
   filter: { category?: string | null; merchant?: string | null },
+  estimates: ScenarioEstimate[] = [],
+  graceDays = 0,
 ): { label: string; spend: number; months: number } | null {
   if (!filter.category && !filter.merchant) return null;
   const sliced = rows.filter((row) => {
@@ -60,7 +62,12 @@ export function filteredMonthlySpend(
     if (filter.merchant && merchantKey(row.merchant) !== merchantKey(filter.merchant)) return false;
     return true;
   });
-  const complete = completeMonths(monthlyTrend(sliced, []), range, today);
+  const matchingEstimates = estimates.filter((estimate) => {
+    if (filter.merchant) return estimate.kind === "merchant" && estimate.key === merchantKey(filter.merchant);
+    if (filter.category) return estimate.category === filter.category || (estimate.kind === "category" && estimate.key === filter.category);
+    return false;
+  });
+  const complete = completeMonths(addEstimatesToTrend(monthlyTrend(sliced, [], graceDays), matchingEstimates), range, today);
   const average = averageMonths(complete.included);
   const label = filter.merchant || prettyCategory(filter.category ?? "");
   return { label, spend: average.spend, months: average.months };
@@ -89,10 +96,20 @@ export function prorateAnnual(annual: number, range: DateRange): number {
   return annual * (days / 365);
 }
 
-export function adjustedSpendRows(rows: ClassifiedCash[], rules: ScenarioRule[], range?: DateRange): { rows: ClassifiedCash[]; removed: number; added: number } {
+export type ScenarioEstimate = {
+  kind: "merchant" | "category";
+  key: string;
+  label: string;
+  category: string;
+  amount: number;
+  months: { month: string; amount: number }[];
+};
+
+export function adjustedSpendRows(rows: ClassifiedCash[], rules: ScenarioRule[], range?: DateRange): { rows: ClassifiedCash[]; estimates: ScenarioEstimate[]; removed: number; added: number } {
   let next = rows.filter((row) => row.kind === "spend" || row.kind === "refund");
   let removed = 0;
   let added = 0;
+  const estimates: ScenarioEstimate[] = [];
   for (const rule of rules ?? []) {
     if (!rule || (rule.kind !== "category" && rule.kind !== "merchant") || !rule.key) continue;
     const matched = next.filter((row) => ruleMatches(row, rule));
@@ -100,26 +117,38 @@ export function adjustedSpendRows(rows: ClassifiedCash[], rules: ScenarioRule[],
     next = next.filter((row) => !ruleMatches(row, rule));
     removed += matchedSpend;
     if (rule.mode === "override") {
-      const periodAmount = range ? prorateAnnual(rule.amount, range) : rule.amount;
+      const periodAmount = rule.amount;
       added += periodAmount;
       const months = range ? monthsInRange(range) : [matched[0]?.date?.slice(0, 7) ?? "1970-01"];
       const share = periodAmount / Math.max(1, months.length);
-      for (const month of months) {
-        next = [...next, {
-          ...(matched[0] ?? rows[0]),
-          id: `override-${rule.kind}-${rule.key}-${month}`,
-          merchant: rule.label,
-          category: rule.kind === "category" ? rule.key : (matched[0]?.category ?? "OTHER"),
-          kind: "spend",
-          spendAmount: share,
-          incomeAmount: 0,
-          amount: share,
-          date: `${month}-15`,
-        }];
-      }
+      const sample = matched[0] ?? rows.find((row) => ruleMatches(row, rule));
+      estimates.push({
+        kind: rule.kind,
+        key: rule.key,
+        label: rule.label,
+        category: rule.kind === "category" ? rule.key : (sample?.category ?? "OTHER"),
+        amount: periodAmount,
+        months: months.map((month) => ({ month, amount: share })),
+      });
     }
   }
-  return { rows: next, removed, added };
+  return { rows: next, estimates, removed, added };
+}
+
+export function estimateTotal(estimates: ScenarioEstimate[]): number {
+  return estimates.reduce((sum, estimate) => sum + estimate.amount, 0);
+}
+
+export function addEstimatesToTrend(points: MonthPoint[], estimates: ScenarioEstimate[]): MonthPoint[] {
+  const map = new Map(points.map((point) => [point.month, { ...point }]));
+  for (const estimate of estimates) {
+    for (const slice of estimate.months) {
+      const point = map.get(slice.month) ?? { month: slice.month, expenses: 0, income: 0 };
+      point.expenses += slice.amount;
+      map.set(slice.month, point);
+    }
+  }
+  return [...map.values()].sort((a, b) => a.month.localeCompare(b.month));
 }
 
 function monthsInRange(range: DateRange): string[] {
@@ -139,6 +168,13 @@ export function applyScenarioRows(rows: ClassifiedCash[], scenario: Scenario | n
   const adjusted = adjustedSpendRows(rows, scenario?.rules ?? [], range).rows;
   const passthrough = rows.filter((row) => row.kind !== "spend" && row.kind !== "refund");
   return [...adjusted, ...passthrough];
+}
+
+export function applyScenario(rows: ClassifiedCash[], scenario: Scenario | null | undefined, range: DateRange): { rows: ClassifiedCash[]; estimates: ScenarioEstimate[] } {
+  if (!scenarioHasAdjustments(scenario)) return { rows, estimates: [] };
+  const adjusted = adjustedSpendRows(rows, scenario?.rules ?? [], range);
+  const passthrough = rows.filter((row) => row.kind !== "spend" && row.kind !== "refund");
+  return { rows: [...adjusted.rows, ...passthrough], estimates: adjusted.estimates };
 }
 
 export function requiredTakeHome(adjustedMonthlySpend: number, savingsRate: number): number {
@@ -162,10 +198,11 @@ export function buildPlanner(
   range: DateRange,
   today: string,
   scenario: Scenario,
+  graceDays = 0,
 ) {
-  const actualPoints = monthlyTrend(spendRows, incomeRows);
+  const actualPoints = monthlyTrend(spendRows, incomeRows, graceDays);
   const adjusted = adjustedSpendRows(spendRows, scenario.rules ?? [], range);
-  const adjustedPoints = monthlyTrend(adjusted.rows, incomeRows);
+  const adjustedPoints = addEstimatesToTrend(monthlyTrend(adjusted.rows, incomeRows, graceDays), adjusted.estimates);
   const actualComplete = completeMonths(actualPoints, range, today);
   const adjustedComplete = completeMonths(adjustedPoints, range, today);
   const actual = averageMonths(actualComplete.included);

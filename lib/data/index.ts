@@ -17,7 +17,7 @@ export {
   reviewKey,
 } from "./reviewed";
 export type { ReviewedStore } from "./reviewed";
-export { SCENARIO_STORAGE_KEY, browserScenarioStore, createScenarioStore, migrateScenario, blankWorkingScenario, asPlannerScenario } from "./scenarios";
+export { SCENARIO_STORAGE_KEY, browserScenarioStore, createScenarioStore, migrateScenario, migrateScenarioBook, blankWorkingScenario, asPlannerScenario, scenarioPeriodKey, scenarioPeriodLabel } from "./scenarios";
 export type { WorkingScenario, ScenarioStore } from "./scenarios";
 export { rememberLedger, cachedLedger, restoreLedger } from "./ledger-cache";
 export { PREFERREDS_STORAGE_KEY, readPreferreds, writePreferreds, chosenYield, DEFAULT_PREFERREDS } from "./preferreds";
