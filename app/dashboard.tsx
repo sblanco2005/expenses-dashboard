@@ -33,6 +33,7 @@ import { asPlannerScenario, blankWorkingScenario, browserReviewedStore, browserS
 import { PanelBoundary } from "./error-boundary";
 import { applyScenarioRows, buildPlanner, filteredMonthlySpend, type ScenarioRule } from "../lib/finance/planner";
 import { merchantKey } from "../lib/finance/classify";
+import { defaultBoardLocation, readBoardLocation, writeBoardSearch, type BoardLocation, type BoardView } from "../lib/ui/board-location";
 import { latestHoldingsByInstitution } from "../lib/finance/parse";
 import { institutionLabel } from "../lib/finance/sources";
 import { needsReview } from "../lib/finance/classify";
@@ -80,6 +81,8 @@ export default function Dashboard() {
   const [merchant, setMerchant] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "spend" | "income" | "transfer" | "refund" | "review">("all");
+  const [returnView, setReturnView] = useState<BoardView | null>(null);
+  const historyReady = useRef(false);
   const [reviewedIds, setReviewedIds] = useState<string[]>([]);
   const [showReviewed, setShowReviewed] = useState(false);
   const reviewedStore = useRef(browserReviewedStore());
@@ -208,6 +211,53 @@ export default function Dashboard() {
     }
   }
 
+  function snapshot(patch: Partial<BoardLocation> = {}): BoardLocation {
+    return {
+      view,
+      preset,
+      from: customFrom,
+      to: customTo,
+      source,
+      category,
+      merchant,
+      query,
+      kind,
+      returnView,
+      ...patch,
+    };
+  }
+
+  function applyLocation(next: BoardLocation) {
+    setView(next.view);
+    setPreset(next.preset);
+    setCustomFrom(next.from);
+    setCustomTo(next.to);
+    setSource(next.source);
+    setCategory(next.category);
+    setMerchant(next.merchant);
+    setQuery(next.query);
+    setKind(next.kind);
+    setReturnView(next.returnView);
+  }
+
+  function navigate(patch: Partial<BoardLocation>, mode: "push" | "replace" = "push") {
+    const next = snapshot(patch);
+    applyLocation(next);
+    const search = writeBoardSearch(next, window.location.search);
+    const url = `${window.location.pathname}${search}`;
+    if (mode === "replace") window.history.replaceState(next, "", url);
+    else window.history.pushState(next, "", url);
+  }
+
+  useEffect(() => {
+    const fallback = defaultBoardLocation(defaultPreset(today), today);
+    applyLocation(readBoardLocation(window.location.search, fallback));
+    historyReady.current = true;
+    const onPop = () => applyLocation(readBoardLocation(window.location.search, fallback));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [today]);
+
   useEffect(() => {
     reviewedStore.current = browserReviewedStore();
     setReviewedIds(reviewedStore.current.read());
@@ -330,14 +380,14 @@ export default function Dashboard() {
           ["invest", "Investments"],
           ["activity", "Activity"],
         ] as [View, string][]).map(([id, label]) => (
-          <button key={id} className={view === id ? "active" : ""} onClick={() => setView(id)}>{label}</button>
+          <button key={id} className={view === id ? "active" : ""} onClick={() => navigate({ view: id })}>{label}</button>
         ))}
       </nav>
 
       <section className="filters">
         <div className="chips">
           {PRESETS.map((item) => (
-            <button key={item.id} className={preset === item.id ? "active" : ""} onClick={() => { setPreset(item.id); setCustomOpen(false); setCategory(null); setMerchant(null); }}>
+            <button key={item.id} className={preset === item.id ? "active" : ""} onClick={() => { setCustomOpen(false); navigate({ preset: item.id, category: null, merchant: null, query: "" }); }}>
               {item.id === "last-year" ? String(Number(today.slice(0, 4)) - 1) : item.label}
             </button>
           ))}
@@ -345,7 +395,7 @@ export default function Dashboard() {
         </div>
         <div className="chips">
           {(["all", "chase", "wells-fargo", "gemini", "apple-card"] as SourceFilter[]).map((id) => (
-            <button key={id} className={source === id ? "active" : ""} onClick={() => { setSource(id); setCategory(null); setMerchant(null); }}>
+            <button key={id} className={source === id ? "active" : ""} onClick={() => navigate({ source: id, category: null, merchant: null, query: "" })}>
               {id === "all" ? "All cards & bank" : id === "wells-fargo" ? "Wells Fargo" : id === "apple-card" ? "Apple Card" : id[0].toUpperCase() + id.slice(1)}
             </button>
           ))}
@@ -356,7 +406,7 @@ export default function Dashboard() {
         <form className="custom" onSubmit={(event) => {
           event.preventDefault();
           if (!validCustomRange(customFrom, customTo, today)) return;
-          setPreset("custom");
+          navigate({ preset: "custom", from: customFrom, to: customTo });
         }}>
           <label>From<input type="date" value={customFrom} max={customTo} onChange={(event) => setCustomFrom(event.target.value)} /></label>
           <label>To<input type="date" value={customTo} min={customFrom} max={today} onChange={(event) => setCustomTo(event.target.value)} /></label>
@@ -365,6 +415,20 @@ export default function Dashboard() {
       )}
 
       <p className="rangeLabel">{range.label} · {formatRangeLabel(range.start, range.end)}</p>
+
+      {(category || merchant || query || kind !== "all" || (returnView && returnView !== view)) && (
+        <div className="reviewTools drillBar">
+          <button className="primary" onClick={() => {
+            if (returnView && returnView !== view) navigate({ view: returnView, merchant: null, query: merchant && query === merchant ? "" : query, returnView: null });
+            else navigate({ view: "overview", category: null, merchant: null, query: "", kind: "all", returnView: null });
+          }}>
+            {returnView && returnView !== view ? `← Back to ${returnView === "spend" ? "Spending" : returnView === "cash" ? "Cash flow" : returnView === "invest" ? "Investments" : returnView === "activity" ? "Activity" : "Overview"}` : "← Back to Overview"}
+          </button>
+          {category && <button className="ghost" onClick={() => navigate({ category: null, merchant: null, query: query === prettyCategory(category) ? "" : query })}>Category: {prettyCategory(category)} ×</button>}
+          {merchant && <button className="ghost" onClick={() => navigate({ merchant: null, query: query === merchant ? "" : query })}>Merchant: {merchant} ×</button>}
+          {query && query !== merchant && <button className="ghost" onClick={() => navigate({ query: "" })}>Search: {query} ×</button>}
+        </div>
+      )}
 
       {scenario.rules.length > 0 && (
         <div className="reviewTools scenarioBanner">
@@ -401,7 +465,7 @@ export default function Dashboard() {
           <header>
             <h2>Monthly averages</h2>
             <div className="reviewActions">
-              {(category || merchant) && <button className="text" onClick={() => { setCategory(null); setMerchant(null); }}>Clear filter</button>}
+              {(category || merchant) && <button className="text" onClick={() => navigate({ category: null, merchant: null, query: "" })}>Clear filter</button>}
             </div>
           </header>
           <div className="averagesGrid">
@@ -480,13 +544,13 @@ export default function Dashboard() {
         <PanelBoundary title="Categories and merchants">
         <section className="grid two">
           <article className="panel">
-            <header><h2>Categories</h2>{category && <button className="text" onClick={() => { setCategory(null); setMerchant(null); }}>Show all</button>}</header>
+            <header><h2>Categories</h2>{category && <button className="text" onClick={() => navigate({ category: null, merchant: null })}>Show all</button>}</header>
             <div className="bars">
               {categories.map((row) => {
                 const rule = ruleFor("category", row.name);
                 return (
                   <div key={row.name} className={rule ? "barRow excluded" : "barRow"}>
-                    <button className={category === row.name ? "bar selected" : "bar"} onClick={() => { setCategory(category === row.name ? null : row.name); setMerchant(null); }}>
+                    <button className={category === row.name ? "bar selected" : "bar"} onClick={() => navigate({ category: category === row.name ? null : row.name, merchant: null })}>
                       <div><span>{prettyCategory(row.name)}</span><b>{money.format(row.amount)}</b></div>
                       <i style={{ width: `${Math.max(4, row.amount / catMax * 100)}%` }} />
                     </button>
@@ -508,31 +572,32 @@ export default function Dashboard() {
             </div>
           </article>
           <article className="panel">
-            <header><h2>{category ? `${prettyCategory(category)} merchants` : "Top merchants"}</h2>{merchant && <button className="text" onClick={() => setMerchant(null)}>Clear</button>}</header>
+            <header><h2>{category ? `${prettyCategory(category)} merchants` : "Top merchants"}</h2>{merchant && <button className="text" onClick={() => navigate({ merchant: null, query: query === merchant ? "" : query })}>Clear</button>}</header>
             <div className="bars">
               {merchants.slice(0, 12).map((row) => {
                 const key = merchantKey(row.name);
                 const rule = ruleFor("merchant", key);
                 return (
                   <div key={row.name} className={rule ? "barRow excluded" : "barRow"}>
-                    <button className={merchant === row.name ? "bar selected" : "bar"} onClick={() => { setMerchant(merchant === row.name ? null : row.name); setView("activity"); }}>
+                    <button className={merchant === row.name ? "bar selected" : "bar"} onClick={() => {
+                      const nextMerchant = merchant === row.name ? null : row.name;
+                      navigate({ merchant: nextMerchant, view: "activity", query: nextMerchant ?? "", returnView: view });
+                    }}>
                       <div><span>{row.name}</span><b>{money.format(row.amount)}</b></div>
                       <small>{row.count} transaction{row.count === 1 ? "" : "s"}</small>
                       <i style={{ width: `${Math.max(4, row.amount / merchMax * 100)}%` }} />
                     </button>
-                    {category && (
-                      <ScenarioMenu
-                        id={`merchant:${key}`}
-                        open={menuKey === `merchant:${key}`}
-                        rule={rule}
-                        draft={overrideDrafts[`merchant:${key}`] ?? (rule?.mode === "override" ? String(rule.amount) : "")}
-                        onToggle={() => setMenuKey(menuKey === `merchant:${key}` ? null : `merchant:${key}`)}
-                        onDraft={(value) => setOverrideDrafts((current) => ({ ...current, [`merchant:${key}`]: value }))}
-                        onExclude={() => { setRule({ kind: "merchant", key, label: row.name, mode: "exclude", amount: 0 }); setMenuKey(null); }}
-                        onOverride={(amount) => { setRule({ kind: "merchant", key, label: row.name, mode: "override", amount }); setMenuKey(null); }}
-                        onClear={() => { clearRule("merchant", key); setMenuKey(null); }}
-                      />
-                    )}
+                    <ScenarioMenu
+                      id={`merchant:${key}`}
+                      open={menuKey === `merchant:${key}`}
+                      rule={rule}
+                      draft={overrideDrafts[`merchant:${key}`] ?? (rule?.mode === "override" ? String(rule.amount) : "")}
+                      onToggle={() => setMenuKey(menuKey === `merchant:${key}` ? null : `merchant:${key}`)}
+                      onDraft={(value) => setOverrideDrafts((current) => ({ ...current, [`merchant:${key}`]: value }))}
+                      onExclude={() => { setRule({ kind: "merchant", key, label: row.name, mode: "exclude", amount: 0 }); setMenuKey(null); }}
+                      onOverride={(amount) => { setRule({ kind: "merchant", key, label: row.name, mode: "override", amount }); setMenuKey(null); }}
+                      onClear={() => { clearRule("merchant", key); setMenuKey(null); }}
+                    />
                   </div>
                 );
               })}
@@ -655,10 +720,17 @@ export default function Dashboard() {
             <small>{kind === "review" ? `${qty.format(reviewRows.length)} flagged` : `${qty.format(visibleTx.length)} match${visibleTx.length === 1 ? "" : "es"} · spend ${money.format(visibleTx.reduce((sum, row) => sum + row.spendAmount, 0))} · income ${money.format(visibleTx.reduce((sum, row) => sum + row.incomeAmount, 0))}`}</small>
           </header>
           <div className="tableTools">
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search merchant, category, account…" />
+            <input value={query} onChange={(event) => {
+              const nextQuery = event.target.value;
+              navigate({
+                query: nextQuery,
+                merchant: merchant && nextQuery !== merchant ? null : merchant,
+                category: !merchant && category && nextQuery !== prettyCategory(category) ? null : category,
+              }, "replace");
+            }} placeholder="Search merchant, category, account…" />
             <div className="chips">
               {(["all", "spend", "income", "transfer", "refund", "review"] as const).map((id) => (
-                <button key={id} className={kind === id ? "active" : ""} onClick={() => setKind(id)}>{id === "review" ? "needs review" : id}</button>
+                <button key={id} className={kind === id ? "active" : ""} onClick={() => navigate({ kind: id })}>{id === "review" ? "needs review" : id}</button>
               ))}
             </div>
           </div>

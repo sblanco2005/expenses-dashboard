@@ -90,7 +90,7 @@ h2 { font-size: 22px; }
   display: grid; gap: 4px; min-width: 120px; padding: 8px;
   background: #12191f; border: 1px solid var(--line); border-radius: 12px;
 }
-.scenarioBanner { margin: 0 0 12px; }
+.scenarioBanner, .drillBar { margin: 0 0 12px; }
 .trendBars .income { background: #5dcaa0; }
 .heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(12px, 1fr)); gap: 4px; }
 .heat i { display: block; aspect-ratio: 1; border-radius: 3px; background: #5dcaa0; }

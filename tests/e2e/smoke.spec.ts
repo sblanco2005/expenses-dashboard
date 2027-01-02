@@ -107,6 +107,66 @@ test("scale fixture stays alive through the main interactions", async ({ page })
   await expect(page.getByRole("button", { name: "Reset to actuals" })).toHaveCount(0);
 });
 
+test("merchant drill-down can go back, survives reload, and browser Back stays in the app", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?fixture=scale");
+  await expect(page.locator(".statusLine")).toContainText("cash rows");
+
+  const merchants = page.locator("article.panel").filter({ hasText: "Top merchants" });
+  const merchantName = (await merchants.locator("button.bar span").first().innerText()).trim();
+  await merchants.locator("button.bar").first().click();
+  await expect(page.getByRole("button", { name: "Activity", exact: true })).toHaveClass(/active/);
+  await expect(page.getByRole("button", { name: "← Back to Overview" })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Merchant: ${merchantName} ×` })).toBeVisible();
+  await expect(page.getByPlaceholder("Search merchant, category, account…")).toHaveValue(merchantName);
+  expect(page.url()).toContain("view=activity");
+  expect(page.url()).toContain("merchant=");
+
+  await page.reload();
+  await expect(page.locator(".statusLine")).toContainText("cash rows");
+  await expect(page.getByRole("button", { name: `Merchant: ${merchantName} ×` })).toBeVisible();
+  await expect(page.getByPlaceholder("Search merchant, category, account…")).toHaveValue(merchantName);
+
+  await page.getByRole("button", { name: "← Back to Overview" }).click();
+  await expect(page.getByRole("heading", { name: "Monthly averages" })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Merchant: ${merchantName} ×` })).toHaveCount(0);
+
+  await merchants.locator("button.bar").first().click();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Expense Monitor" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Monthly averages" })).toBeVisible();
+
+  await merchants.locator("button.bar").first().click();
+  await page.getByPlaceholder("Search merchant, category, account…").fill("");
+  await expect(page.getByRole("button", { name: `Merchant: ${merchantName} ×` })).toHaveCount(0);
+  await assertAlive(page, errors);
+});
+
+test("top merchant exclude controls do not open the drill-down", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?fixture=scale");
+  await expect(page.locator(".statusLine")).toContainText("cash rows");
+
+  const merchants = page.locator("article.panel").filter({ hasText: "Top merchants" });
+  const merchantName = (await merchants.locator("button.bar span").first().innerText()).trim();
+  await merchants.locator(".chipMenu").first().click();
+  await page.locator(".scenarioMenu").getByRole("button", { name: "Exclude", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Overview", exact: true })).toHaveClass(/active/);
+  await expect(page.locator(".scenarioChips")).toContainText(`${merchantName} excluded`);
+  await expect(merchants.locator(".barRow").first()).toHaveClass(/excluded/);
+  await merchants.getByRole("button", { name: "Include", exact: true }).click();
+  await expect(page.locator(".scenarioChips")).toHaveCount(0);
+
+  await merchants.locator(".chipMenu").first().click();
+  await page.getByLabel(/annual override/).fill("1200");
+  await page.locator(".scenarioMenu").getByRole("button", { name: "Set", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Overview", exact: true })).toHaveClass(/active/);
+  await expect(page.locator(".scenarioChips")).toContainText(merchantName);
+  await assertAlive(page, errors);
+});
+
 test("a saved null scenario rule does not blank the board", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
