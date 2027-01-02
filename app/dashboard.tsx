@@ -34,6 +34,7 @@ import { PanelBoundary } from "./error-boundary";
 import { applyScenarioRows, buildPlanner, filteredMonthlySpend, type ScenarioRule } from "../lib/finance/planner";
 import { merchantKey } from "../lib/finance/classify";
 import { defaultBoardLocation, readBoardLocation, writeBoardSearch, type BoardLocation, type BoardView } from "../lib/ui/board-location";
+import { PreferredsPanel } from "./preferreds";
 import { latestHoldingsByInstitution } from "../lib/finance/parse";
 import { institutionLabel } from "../lib/finance/sources";
 import { needsReview } from "../lib/finance/classify";
@@ -537,6 +538,12 @@ export default function Dashboard() {
             </article>
           </div>
         </section>
+        </PanelBoundary>
+      )}
+
+      {view === "overview" && overviewPlan && (
+        <PanelBoundary title="Income from preferreds">
+          <PreferredsPanel takeHome={overviewPlan.takeHome} />
         </PanelBoundary>
       )}
 

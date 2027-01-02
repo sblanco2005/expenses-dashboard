@@ -20,3 +20,5 @@ export type { ReviewedStore } from "./reviewed";
 export { SCENARIO_STORAGE_KEY, browserScenarioStore, createScenarioStore, migrateScenario, blankWorkingScenario, asPlannerScenario } from "./scenarios";
 export type { WorkingScenario, ScenarioStore } from "./scenarios";
 export { rememberLedger, cachedLedger, restoreLedger } from "./ledger-cache";
+export { PREFERREDS_STORAGE_KEY, readPreferreds, writePreferreds, chosenYield, DEFAULT_PREFERREDS } from "./preferreds";
+export type { PreferredsAssumptions } from "./preferreds";

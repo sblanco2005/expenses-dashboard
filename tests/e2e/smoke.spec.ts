@@ -167,6 +167,43 @@ test("top merchant exclude controls do not open the drill-down", async ({ page }
   await assertAlive(page, errors);
 });
 
+test("preferreds income box uses saved assumptions and quoted prices", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/quotes**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        quotes: [
+          { symbol: "ASST", price: 10, quotedAt: "2027-01-02T15:00:00.000Z" },
+          { symbol: "MSTR", price: 50, quotedAt: "2027-01-02T15:00:00.000Z" },
+        ],
+      }),
+    });
+  });
+  await page.goto("/?fixture=scale");
+  await expect(page.locator(".statusLine")).toContainText("cash rows");
+  const box = page.getByRole("region", { name: "Income from preferreds" });
+  await expect(box).toBeVisible();
+  await expect(box).toContainText("Estimate, not advice");
+  await expect(box).toContainText("Capital needed at 12%");
+  await expect(box).toContainText("Capital needed at 15%");
+  await box.getByRole("button", { name: "Preferreds assumptions" }).click();
+  await expect(box.getByLabel("Instrument label")).toHaveValue("SATA");
+  await box.getByLabel("ASST shares").fill("100");
+  await box.getByLabel("MSTR shares").fill("10");
+  await expect(box).toContainText("Net proceeds if all shares are sold");
+  await expect(box).toContainText("$1,500.00");
+  await box.getByRole("button", { name: "15%", exact: true }).click();
+  await page.reload();
+  await expect(page.locator(".statusLine")).toContainText("cash rows");
+  await page.getByRole("region", { name: "Income from preferreds" }).getByRole("button", { name: "Preferreds assumptions" }).click();
+  await expect(page.getByLabel("ASST shares")).toHaveValue("100");
+  await expect(page.getByRole("region", { name: "Income from preferreds" }).getByRole("button", { name: "15%", exact: true })).toHaveClass(/active/);
+  await assertAlive(page, errors);
+});
+
 test("a saved null scenario rule does not blank the board", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
