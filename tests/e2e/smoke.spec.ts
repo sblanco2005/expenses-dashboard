@@ -54,7 +54,9 @@ test("scale fixture stays alive through the main interactions", async ({ page })
   const merchantCount = await merchants.count();
   for (let index = 0; index < merchantCount; index += 1) {
     await page.getByRole("button", { name: "Overview", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Categories" })).toBeVisible();
     await categories.first().click();
+    await expect(merchants.nth(index)).toBeVisible();
     await merchants.nth(index).click();
     await assertAlive(page, errors);
   }

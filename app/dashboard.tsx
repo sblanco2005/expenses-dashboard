@@ -246,8 +246,12 @@ export default function Dashboard() {
     applyLocation(next);
     const search = writeBoardSearch(next, window.location.search);
     const url = `${window.location.pathname}${search}`;
-    if (mode === "replace") window.history.replaceState(next, "", url);
-    else window.history.pushState(next, "", url);
+    try {
+      if (mode === "replace") window.history.replaceState(next, "", url);
+      else window.history.pushState(next, "", url);
+    } catch {
+      // Safari rejects history writes after about 100 calls in 10 seconds. The view still updates.
+    }
   }
 
   useEffect(() => {
@@ -256,7 +260,14 @@ export default function Dashboard() {
     historyReady.current = true;
     const onPop = () => applyLocation(readBoardLocation(window.location.search, fallback));
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    const originalReplace = window.history.replaceState.bind(window.history);
+    window.history.replaceState = ((...args: Parameters<History["replaceState"]>) => {
+      try { return originalReplace(...args); } catch { return undefined; }
+    }) as History["replaceState"];
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.history.replaceState = originalReplace;
+    };
   }, [today]);
 
   useEffect(() => {
