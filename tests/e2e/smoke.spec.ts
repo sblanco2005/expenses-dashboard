@@ -206,6 +206,50 @@ test("preferreds income box uses saved assumptions and quoted prices", async ({ 
   await assertAlive(page, errors);
 });
 
+test("trend and heatmap tooltips work and a day opens Activity", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?fixture=scale");
+  await expect(page.locator(".statusLine")).toContainText("cash rows");
+  await expect(page.getByText("Spend", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Income", { exact: true }).first()).toBeVisible();
+
+  const trend = page.locator("article.panel").filter({ hasText: "Monthly trend" }).locator("button.chartHit").first();
+  await trend.hover();
+  await expect(page.locator("article.panel").filter({ hasText: "Monthly trend" }).getByRole("tooltip")).toContainText("Spend");
+  await expect(page.locator("article.panel").filter({ hasText: "Monthly trend" }).getByRole("tooltip")).toContainText("Income");
+  await expect(page.locator("article.panel").filter({ hasText: "Monthly trend" }).getByRole("tooltip")).toContainText("Net");
+  await trend.focus();
+  await expect(page.locator("article.panel").filter({ hasText: "Monthly trend" }).getByRole("tooltip")).toBeVisible();
+
+  const day = page.locator("article.panel").filter({ hasText: "Calendar heatmap" }).locator("button.heatDay").first();
+  await day.hover();
+  const tip = page.locator("article.panel").filter({ hasText: "Calendar heatmap" }).getByRole("tooltip");
+  await expect(tip).toContainText("Spend");
+  await expect(tip).toContainText("transaction");
+  await day.focus();
+  await expect(tip).toBeVisible();
+  const label = await day.getAttribute("aria-label");
+  const date = label?.slice(0, 10) ?? "";
+  await day.click();
+  await expect(page.getByRole("button", { name: "Activity", exact: true })).toHaveClass(/active/);
+  await expect(page.getByRole("button", { name: `Date: ${date} ×` })).toBeVisible();
+  expect(page.url()).toContain(`date=${date}`);
+  await expect(page.locator(".txRow").first()).toContainText(date);
+  await page.getByRole("button", { name: "← Back to Overview" }).click();
+  await expect(page.getByRole("heading", { name: "Monthly averages" })).toBeVisible();
+
+  const firstCategoryMenu = page.locator("article.panel").filter({ hasText: "Categories" }).locator(".chipMenu").first();
+  await firstCategoryMenu.click();
+  await page.locator(".scenarioMenu").getByRole("button", { name: "Exclude", exact: true }).click();
+  const scenarioBar = page.locator("section.planner").locator("button.chartHit").first();
+  await scenarioBar.hover();
+  await expect(page.locator("section.planner").getByRole("tooltip")).toContainText("Adjusted spend");
+  await expect(page.locator("section.planner").getByRole("tooltip")).toContainText("actual");
+  await page.getByRole("button", { name: "Reset to actuals" }).click();
+  await assertAlive(page, errors);
+});
+
 test("a saved null scenario rule does not blank the board", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

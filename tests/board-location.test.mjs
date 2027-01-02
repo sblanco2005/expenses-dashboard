@@ -11,6 +11,7 @@ test("board location round-trips a merchant drill-down and keeps the fixture fla
     query: "Internal Revenue Service",
     category: "FINANCIAL",
     returnView: "overview",
+    day: "2026-03-04",
   }, "?fixture=scale");
   assert.match(search, /fixture=scale/);
   assert.match(search, /merchant=Internal/);
@@ -20,6 +21,7 @@ test("board location round-trips a merchant drill-down and keeps the fixture fla
   assert.equal(read.category, "FINANCIAL");
   assert.equal(read.returnView, "overview");
   assert.equal(read.query, "Internal Revenue Service");
+  assert.equal(read.day, "2026-03-04");
 });
 
 test("unknown view and source values fall back instead of blanking the board", () => {

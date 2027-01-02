@@ -15,6 +15,7 @@ export type BoardLocation = {
   query: string;
   kind: BoardKind;
   returnView: BoardView | null;
+  day: string | null;
 };
 
 const VIEWS = new Set<BoardView>(["overview", "spend", "cash", "invest", "activity"]);
@@ -34,6 +35,7 @@ export function defaultBoardLocation(preset: RangePreset, today: string): BoardL
     query: "",
     kind: "all",
     returnView: null,
+    day: null,
   };
 }
 
@@ -55,6 +57,7 @@ export function readBoardLocation(search: string, fallback: BoardLocation): Boar
     query: params.get("q") ?? "",
     kind: kind && KINDS.has(kind as BoardKind) ? kind as BoardKind : fallback.kind,
     returnView: returnView && VIEWS.has(returnView as BoardView) ? returnView as BoardView : null,
+    day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") ?? "") ? params.get("date") : null,
   };
 }
 
@@ -77,6 +80,7 @@ export function writeBoardSearch(location: BoardLocation, currentSearch: string)
   if (location.query) params.set("q", location.query);
   if (location.kind !== "all") params.set("kind", location.kind);
   if (location.returnView) params.set("fromView", location.returnView);
+  if (location.day) params.set("date", location.day);
   const encoded = params.toString();
   return encoded ? `?${encoded}` : "";
 }
