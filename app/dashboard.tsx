@@ -14,7 +14,7 @@ import { prettyCategory } from "../lib/finance/classify";
 import {
   accountSlices,
   categoryBreakdown,
-  dailySpend,
+  dailyDetails,
   detectAlerts,
   detectRecurring,
   filterCash,
@@ -35,6 +35,7 @@ import { applyScenarioRows, buildPlanner, filteredMonthlySpend, type ScenarioRul
 import { merchantKey } from "../lib/finance/classify";
 import { defaultBoardLocation, readBoardLocation, writeBoardSearch, type BoardLocation, type BoardView } from "../lib/ui/board-location";
 import { PreferredsPanel } from "./preferreds";
+import { Heatmap, TrendChart } from "./charts";
 import { latestHoldingsByInstitution } from "../lib/finance/parse";
 import { institutionLabel } from "../lib/finance/sources";
 import { needsReview } from "../lib/finance/classify";
@@ -83,6 +84,7 @@ export default function Dashboard() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "spend" | "income" | "transfer" | "refund" | "review">("all");
   const [returnView, setReturnView] = useState<BoardView | null>(null);
+  const [day, setDay] = useState<string | null>(null);
   const historyReady = useRef(false);
   const [reviewedIds, setReviewedIds] = useState<string[]>([]);
   const [showReviewed, setShowReviewed] = useState(false);
@@ -124,7 +126,8 @@ export default function Dashboard() {
   const merchants = actualMerchants;
   const boardRows = scenarioApplied ? scenarioRows : periodRows;
   const trend = useMemo(() => monthlyTrend(boardRows, incomeRows), [boardRows, incomeRows]);
-  const days = useMemo(() => dailySpend(boardRows), [boardRows]);
+  const days = useMemo(() => dailyDetails(boardRows), [boardRows]);
+  const actualTrend = useMemo(() => monthlyTrend(periodRows, incomeRows), [periodRows, incomeRows]);
   const accounts = useMemo(() => accountSlices(boardRows, incomeRows), [boardRows, incomeRows]);
   const recurring = useMemo(() => detectRecurring(classified.filter((row) => source === "all" || row.source === source)), [classified, source]);
   const alerts = useMemo(() => detectAlerts(boardRows, classified), [boardRows, classified]);
@@ -153,8 +156,9 @@ export default function Dashboard() {
     else if (kind !== "all") rows = rows.filter((row) => row.kind === kind || (kind === "spend" && row.kind === "refund"));
     if (category) rows = rows.filter((row) => row.category === category || (kind === "income" && row.kind === "income"));
     if (merchant) rows = rows.filter((row) => row.merchant === merchant);
+    if (day) rows = rows.filter((row) => row.date === day);
     return searchTransactions(rows, query);
-  }, [periodRows, kind, category, merchant, query, reviewedIds, showReviewed]);
+  }, [periodRows, kind, category, merchant, day, query, reviewedIds, showReviewed]);
 
   async function loadSample(scale = false) {
     const id = ++requestId.current;
@@ -224,6 +228,7 @@ export default function Dashboard() {
       query,
       kind,
       returnView,
+      day,
       ...patch,
     };
   }
@@ -239,6 +244,7 @@ export default function Dashboard() {
     setQuery(next.query);
     setKind(next.kind);
     setReturnView(next.returnView);
+    setDay(next.day);
   }
 
   function navigate(patch: Partial<BoardLocation>, mode: "push" | "replace" = "push") {
@@ -347,7 +353,6 @@ export default function Dashboard() {
     return scenario.rules.find((item) => item.kind === kind && item.key === key);
   }
   const heatMaxSafe = days.reduce((max, day) => Math.max(max, day.expenses), 1);
-  const trendMaxSafe = trend.reduce((max, point) => Math.max(max, point.expenses, point.income), 1);
 
   return (
     <div className="shell">
@@ -399,7 +404,7 @@ export default function Dashboard() {
       <section className="filters">
         <div className="chips">
           {PRESETS.map((item) => (
-            <button key={item.id} className={preset === item.id ? "active" : ""} onClick={() => { setCustomOpen(false); navigate({ preset: item.id, category: null, merchant: null, query: "" }); }}>
+            <button key={item.id} className={preset === item.id ? "active" : ""} onClick={() => { setCustomOpen(false); navigate({ preset: item.id, category: null, merchant: null, query: "", day: null }); }}>
               {item.id === "last-year" ? String(Number(today.slice(0, 4)) - 1) : item.label}
             </button>
           ))}
@@ -407,7 +412,7 @@ export default function Dashboard() {
         </div>
         <div className="chips">
           {(["all", "chase", "wells-fargo", "gemini", "apple-card"] as SourceFilter[]).map((id) => (
-            <button key={id} className={source === id ? "active" : ""} onClick={() => navigate({ source: id, category: null, merchant: null, query: "" })}>
+            <button key={id} className={source === id ? "active" : ""} onClick={() => navigate({ source: id, category: null, merchant: null, query: "", day: null })}>
               {id === "all" ? "All cards & bank" : id === "wells-fargo" ? "Wells Fargo" : id === "apple-card" ? "Apple Card" : id[0].toUpperCase() + id.slice(1)}
             </button>
           ))}
@@ -428,16 +433,17 @@ export default function Dashboard() {
 
       <p className="rangeLabel">{range.label} · {formatRangeLabel(range.start, range.end)}</p>
 
-      {(category || merchant || query || kind !== "all" || (returnView && returnView !== view)) && (
+      {(category || merchant || day || query || kind !== "all" || (returnView && returnView !== view)) && (
         <div className="reviewTools drillBar">
           <button className="primary" onClick={() => {
-            if (returnView && returnView !== view) navigate({ view: returnView, merchant: null, query: merchant && query === merchant ? "" : query, returnView: null });
-            else navigate({ view: "overview", category: null, merchant: null, query: "", kind: "all", returnView: null });
+            if (returnView && returnView !== view) navigate({ view: returnView, merchant: null, day: null, query: merchant && query === merchant ? "" : query, returnView: null });
+            else navigate({ view: "overview", category: null, merchant: null, day: null, query: "", kind: "all", returnView: null });
           }}>
             {returnView && returnView !== view ? `← Back to ${returnView === "spend" ? "Spending" : returnView === "cash" ? "Cash flow" : returnView === "invest" ? "Investments" : returnView === "activity" ? "Activity" : "Overview"}` : "← Back to Overview"}
           </button>
           {category && <button className="ghost" onClick={() => navigate({ category: null, merchant: null, query: query === prettyCategory(category) ? "" : query })}>Category: {prettyCategory(category)} ×</button>}
           {merchant && <button className="ghost" onClick={() => navigate({ merchant: null, query: query === merchant ? "" : query })}>Merchant: {merchant} ×</button>}
+          {day && <button className="ghost" onClick={() => navigate({ day: null })}>Date: {day} ×</button>}
           {query && query !== merchant && <button className="ghost" onClick={() => navigate({ query: "" })}>Search: {query} ×</button>}
         </div>
       )}
@@ -513,20 +519,11 @@ export default function Dashboard() {
               ))}
             </div>
           )}
-          <div className="trend plannerTrend">
-            {(scenarioApplied ? overviewPlan.adjustedMonths : overviewPlan.months).map((point) => {
-              const max = Math.max(1, ...overviewPlan.months.map((item) => Math.max(item.expenses, item.income)), ...overviewPlan.adjustedMonths.map((item) => item.expenses));
-              return (
-                <div key={point.month} className="trendCol">
-                  <div className="trendBars">
-                    <i className="spend" style={{ height: `${point.expenses / max * 100}%` }} />
-                    <i className="income" style={{ height: `${point.income / max * 100}%` }} />
-                  </div>
-                  <span>{point.month.slice(2)}</span>
-                </div>
-              );
-            })}
-          </div>
+          <TrendChart
+            points={scenarioApplied ? overviewPlan.adjustedMonths : overviewPlan.months}
+            actualPoints={overviewPlan.months}
+            scenarioOn={scenarioApplied}
+          />
           <div className="grid two">
             <article className="stack">
               <label>Target savings rate {(scenario.savingsRate * 100).toFixed(0)}%
@@ -630,25 +627,11 @@ export default function Dashboard() {
         <section className="grid two">
           <article className="panel">
             <header><h2>Monthly trend</h2><small>Spending vs income</small></header>
-            <div className="trend">
-              {trend.map((point) => (
-                <div key={point.month} className="trendCol">
-                  <div className="trendBars">
-                    <i className="spend" style={{ height: `${point.expenses / trendMaxSafe * 100}%` }} />
-                    <i className="income" style={{ height: `${point.income / trendMaxSafe * 100}%` }} />
-                  </div>
-                  <span>{point.month.slice(5)}</span>
-                </div>
-              ))}
-            </div>
+            <TrendChart points={trend} actualPoints={actualTrend} scenarioOn={scenarioApplied} />
           </article>
           <article className="panel">
             <header><h2>Calendar heatmap</h2><small>Daily spending</small></header>
-            <div className="heat">
-              {days.map((day) => (
-                <i key={day.date} title={`${day.date}: ${money.format(day.expenses)}`} style={{ opacity: 0.18 + (day.expenses / heatMaxSafe) * 0.82 }} />
-              ))}
-            </div>
+            <Heatmap days={days} max={heatMaxSafe} onSelect={(date) => navigate({ day: date, view: "activity", returnView: view })} />
           </article>
         </section>
         </PanelBoundary>

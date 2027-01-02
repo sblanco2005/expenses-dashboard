@@ -22,6 +22,7 @@ export type NamedAmount = { name: string; amount: number; count: number; categor
 export type MonthPoint = { month: string; expenses: number; income: number };
 
 export type DayPoint = { date: string; expenses: number };
+export type DayDetail = DayPoint & { count: number; merchants: { name: string; amount: number }[] };
 
 export type RecurringItem = {
   merchant: string;
@@ -163,12 +164,25 @@ export function monthlyTrend(rows: ClassifiedCash[], incomeRows: ClassifiedCash[
 }
 
 export function dailySpend(rows: ClassifiedCash[]): DayPoint[] {
-  const map = new Map<string, number>();
+  return dailyDetails(rows).map(({ date, expenses }) => ({ date, expenses }));
+}
+
+export function dailyDetails(rows: ClassifiedCash[]): DayDetail[] {
+  const map = new Map<string, { expenses: number; count: number; merchants: Map<string, number> }>();
   for (const row of rows) {
     if (row.kind !== "spend" && row.kind !== "refund") continue;
-    map.set(row.date, (map.get(row.date) ?? 0) + row.spendAmount);
+    const current = map.get(row.date) ?? { expenses: 0, count: 0, merchants: new Map<string, number>() };
+    current.expenses += row.spendAmount;
+    current.count += 1;
+    current.merchants.set(row.merchant, (current.merchants.get(row.merchant) ?? 0) + row.spendAmount);
+    map.set(row.date, current);
   }
-  return [...map].map(([date, expenses]) => ({ date, expenses })).sort((a, b) => a.date.localeCompare(b.date));
+  return [...map].map(([date, value]) => ({
+    date,
+    expenses: value.expenses,
+    count: value.count,
+    merchants: [...value.merchants].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount).slice(0, 3),
+  })).sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export function accountSlices(rows: ClassifiedCash[], incomeRows: ClassifiedCash[]): AccountSlice[] {

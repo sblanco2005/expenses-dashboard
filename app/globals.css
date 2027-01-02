@@ -65,7 +65,7 @@ h2 { font-size: 22px; }
 .panel { padding: 18px; margin-bottom: 14px; }
 .panel header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 14px; }
 .panel header small { color: var(--muted); }
-.bars, .stack { display: grid; gap: 8px; }
+.bars, .stack { display: grid; gap: 8px; align-content: start; }
 .barRow { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: start; position: relative; }
 .barRow.excluded .bar { opacity: 0.55; }
 .barRow.excluded .bar span { text-decoration: line-through; }
@@ -75,7 +75,26 @@ h2 { font-size: 22px; }
 .bar div, .alertRow { display: flex; justify-content: space-between; gap: 12px; }
 .bar i, .trendBars i { display: block; height: 6px; border-radius: 99px; background: linear-gradient(90deg, #5dcaa0, #e2b15a); margin-top: 8px; }
 .bar small { color: var(--muted); }
-.trend { display: flex; align-items: end; gap: 8px; min-height: 180px; }
+.chartBlock { display: grid; gap: 8px; }
+.chartLegend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
+.chartLegend i { display: inline-block; width: 10px; height: 10px; border-radius: 99px; margin-right: 6px; }
+.chartLegend .spend { background: #e2b15a; }
+.chartLegend .income { background: #5dcaa0; }
+.trendWithScale { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: stretch; }
+.trendScale { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: 11px; padding-bottom: 28px; }
+.chartHit { position: relative; background: transparent; border: 0; padding: 0; cursor: pointer; color: inherit; }
+.chartHit small { color: var(--muted); font-size: 10px; }
+.chartTip {
+  position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 4;
+  display: grid; gap: 2px; min-width: 180px; max-width: 260px; padding: 8px 10px; text-align: left;
+  background: #0f161b; border: 1px solid var(--line); border-radius: 10px; color: var(--text); font-size: 12px;
+  pointer-events: none;
+}
+.trendCol .chartTip { bottom: auto; top: calc(100% + 6px); }
+.chartHit.tipStart .chartTip { left: 0; transform: none; }
+.chartHit.tipEnd .chartTip { left: auto; right: 0; transform: none; }
+.heatTip { bottom: auto; transform: none; }
+.trend { display: flex; align-items: end; gap: 8px; min-height: 180px; padding-bottom: 8px; }
 .trendCol { flex: 1; display: grid; gap: 6px; justify-items: center; }
 .trendBars { display: flex; align-items: end; gap: 3px; height: 150px; width: 100%; }
 .trendBars i { width: 50%; margin: 0; }
@@ -92,7 +111,8 @@ h2 { font-size: 22px; }
 }
 .scenarioBanner, .drillBar { margin: 0 0 12px; }
 .trendBars .income { background: #5dcaa0; }
-.heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(12px, 1fr)); gap: 4px; }
+.heat { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(12px, 1fr)); gap: 4px; }
+.heatDay { position: relative; display: block; aspect-ratio: 1; border: 0; border-radius: 3px; background: #5dcaa0; padding: 0; cursor: pointer; }
 .heat i { display: block; aspect-ratio: 1; border-radius: 3px; background: #5dcaa0; }
 .accountGrid, .investGrid, .freshGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .accountCard, .investCard, .fresh { background: #12191f; border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
